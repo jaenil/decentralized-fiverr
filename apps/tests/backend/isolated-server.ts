@@ -1,4 +1,3 @@
-import express from "express";
 import type { TestProject } from "vitest/node";
 import type { AddressInfo } from "node:net";
 
@@ -8,17 +7,9 @@ export default async function setup(project: TestProject) {
       "Use npm run test:backend:isolated -w tests to provision a disposable database.",
     );
   }
-  const { default: users } = await import("../../backend/src/routers/users");
-  const { default: workers } =
-    await import("../../backend/src/routers/workers");
+  const { createApp } = await import("../../backend/src/app");
   const { db } = await import("../../backend/src/prisma/db");
-  const app = express();
-  app.use(express.json());
-  app.set("json replacer", (_key: string, value: unknown) =>
-    typeof value === "bigint" ? value.toString() : value,
-  );
-  app.use("/v1/users", users);
-  app.use("/v1/workers", workers);
+  const app = createApp();
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve, reject) => {
     server.once("listening", resolve);
