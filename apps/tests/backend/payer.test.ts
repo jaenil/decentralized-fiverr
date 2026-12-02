@@ -11,6 +11,7 @@ import {
   SimulatedPayer,
   SolanaPayer,
   createPayerFromEnv,
+  EXPIRY_MARGIN_BLOCKS,
   type PreparedTransfer,
 } from "../../backend/src/solana/payer";
 
@@ -248,12 +249,22 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     await expect(payer.prepare({ to: recipient, lamports: 1000n })).resolves.toMatchObject({ lastValidBlockHeight: 100n });
   });
 
+  it("the expiry margin is 150 blocks", () => expect(EXPIRY_MARGIN_BLOCKS).toBe(150));
+
+  // lastValidBlockHeight is 100 in every row.
   it.each([
     [{ confirmationStatus: "confirmed", err: null }, 50, "confirmed"],
     [{ confirmationStatus: "finalized", err: null }, 50, "confirmed"],
     [{ confirmationStatus: "processed", err: null }, 50, "unknown"],
     [{ confirmationStatus: "confirmed", err: { InstructionError: [0, "x"] } }, 50, "failed"],
-    [null, 101, "failed"], // no status and the blockhash has expired: it can never land
+    [{ confirmationStatus: "finalized", err: { InstructionError: [0, "x"] } }, 50, "failed"],
+    // An error seen only at `processed` may sit on a fork that is dropped; the same transaction can still land.
+    [{ confirmationStatus: "processed", err: { InstructionError: [0, { Custom: 1 }] } }, 50, "unknown"],
+    [{ confirmationStatus: "processed", err: { InstructionError: [0, { Custom: 1 }] } }, 251, "unknown"],
+    [{ err: { InstructionError: [0, { Custom: 1 }] } }, 50, "unknown"], // no confirmationStatus at all
+    [null, 251, "failed"], // no status and the height is past lastValid + margin: it can never land
+    [null, 250, "unknown"], // at lastValid + margin a lagging status node may still be catching up
+    [null, 101, "unknown"], // past lastValid but inside the margin
     [null, 100, "unknown"], // at lastValidBlockHeight it may still land
     [null, 50, "unknown"], // no status yet and it may still land
   ])("check maps status %j at block height %i to %s", async (s, height, expected) => {
@@ -271,12 +282,26 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
       reason: "Transaction failed on chain",
     });
     rpc.getSignatureStatuses.mockResolvedValue(status(null));
-    rpc.getBlockHeight.mockResolvedValue(101);
+    rpc.getBlockHeight.mockResolvedValue(251);
     expect(await payer.check({ signature, lastValidBlockHeight: 100n })).toEqual({
       status: "failed",
       reason: "Blockhash expired before the transaction landed",
     });
     expect(rpc.getBlockHeight).toHaveBeenCalledWith("confirmed");
+  });
+
+  it("check reads the block height BEFORE the signature status (order is pinned)", async () => {
+    const calls: string[] = [];
+    rpc.getBlockHeight.mockImplementation(async () => {
+      calls.push("getBlockHeight");
+      return 251;
+    });
+    rpc.getSignatureStatuses.mockImplementation(async () => {
+      calls.push("getSignatureStatuses");
+      return status(null);
+    });
+    await payer.check({ signature, lastValidBlockHeight: 100n });
+    expect(calls).toEqual(["getBlockHeight", "getSignatureStatuses"]);
   });
 
   it("check turns an RPC error into unknown, never a throw", async () => {
@@ -403,12 +428,39 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     expect(rpc.getSignatureStatuses).toHaveBeenCalledTimes(31); // t = 0, 2, â€¦, 60 s
   });
 
+  it("submit does not call a processed-only error failed: the fork is dropped and the transfer lands", async () => {
+    vi.useFakeTimers();
+    const prepared = await prepare();
+    rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
+    rpc.getBlockHeight.mockResolvedValue(50);
+    rpc.getSignatureStatuses
+      .mockResolvedValueOnce(
+        status({ slot: 1, confirmations: 0, confirmationStatus: "processed", err: { InstructionError: [0, { Custom: 1 }] } }),
+      )
+      .mockResolvedValueOnce(status(null)) // minority fork dropped
+      .mockResolvedValue(status(confirmedStatus)); // landed on the majority fork
+    const pending = payer.submit(prepared);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await pending).toEqual({ status: "confirmed" });
+  });
+
+  it("submit stays unknown while the height is past lastValid but inside the expiry margin", async () => {
+    vi.useFakeTimers();
+    const prepared = await prepare(); // lastValidBlockHeight 100
+    rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
+    rpc.getSignatureStatuses.mockResolvedValue(status(null));
+    rpc.getBlockHeight.mockResolvedValue(101 + 149);
+    const pending = payer.submit(prepared);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await pending).status).toBe("unknown");
+  });
+
   it("submit reports the blockhash expiring during polling as failed", async () => {
     vi.useFakeTimers();
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
     rpc.getSignatureStatuses.mockResolvedValue(status(null));
-    rpc.getBlockHeight.mockResolvedValueOnce(99).mockResolvedValue(101);
+    rpc.getBlockHeight.mockResolvedValueOnce(99).mockResolvedValue(251);
     const pending = payer.submit(prepared);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await pending).toEqual({ status: "failed", reason: "Blockhash expired before the transaction landed" });

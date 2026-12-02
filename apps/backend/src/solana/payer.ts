@@ -116,6 +116,13 @@ function behaviorOf(signature: unknown): SimulatedBehavior | undefined {
 const FEE_RESERVE_LAMPORTS = 5000n;
 const CONFIRM_POLL_MS = 2_000;
 const CONFIRM_TIMEOUT_MS = 60_000;
+/**
+ * "No status" means "expired" only once the confirmed height is this many blocks past
+ * lastValidBlockHeight. The height and status reads are separate requests that a load-balanced RPC
+ * can answer from different nodes; a lagging status node may not yet have the block that holds the
+ * transaction. The margin gives that node time to catch up before we ever call the transfer failed.
+ */
+export const EXPIRY_MARGIN_BLOCKS = 150;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -185,22 +192,24 @@ export class SolanaPayer implements Payer {
 
   async check(input: { signature: string; lastValidBlockHeight: bigint }): Promise<TransferOutcome> {
     try {
-      // Read the block height BEFORE the status. If the height already exceeds lastValidBlockHeight,
-      // any block that could hold the transaction was produced before this read, so the status read
-      // that follows would see it. Reading in the other order could miss a landing between the reads.
+      // Read the block height BEFORE the status (pinned by a test). If the height is already past the
+      // expiry window, any block that could hold the transaction was produced before this read, so the
+      // status read that follows would see it. Reading in the other order could miss a landing between
+      // the reads. EXPIRY_MARGIN_BLOCKS covers the two reads being answered by different nodes.
       const height = BigInt(await this.connection.getBlockHeight("confirmed"));
       const { value } = await this.connection.getSignatureStatuses([input.signature], {
         searchTransactionHistory: true,
       });
       const status = value[0];
       if (status) {
+        const settled = status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized";
+        // An error seen only at `processed` (or with no confirmationStatus) may sit on a minority fork
+        // that is dropped; the same signed transaction can still land and succeed on the majority fork.
+        if (!settled) return { status: "unknown", reason: "Transaction processed but not yet confirmed" };
         if (status.err) return { status: "failed", reason: "Transaction failed on chain" };
-        if (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized") {
-          return { status: "confirmed" };
-        }
-        return { status: "unknown", reason: "Transaction processed but not yet confirmed" };
+        return { status: "confirmed" };
       }
-      if (height > BigInt(input.lastValidBlockHeight)) {
+      if (height > BigInt(input.lastValidBlockHeight) + BigInt(EXPIRY_MARGIN_BLOCKS)) {
         return { status: "failed", reason: "Blockhash expired before the transaction landed" };
       }
       return { status: "unknown", reason: "Transaction not found yet" };
