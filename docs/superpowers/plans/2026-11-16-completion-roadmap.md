@@ -148,7 +148,7 @@ Found by reading the code and docs on 2026-11-16. "Security" items are intention
 - Backend tests are HTTP tests in `apps/tests/backend/*.test.ts`, run with `npm run test:backend:isolated -w tests` (set `PG_BIN` to your PostgreSQL `bin` directory). The runner calls `prisma db init` on a fresh cluster, so contract changes need no migration for tests. The runner forces `PAYMENTS_MODE=simulated` and removes Solana credentials from the environment, so no test can reach an RPC node or a real wallet.
 - **The gate.** From Task 2 on, every task ends with `PG_BIN=<pg bin> npm run gate` passing: type-check of every workspace, the isolated backend suite, and both frontend component suites. Browser (Playwright) suites run only in tasks that name them.
 - **Existing databases are reset, not migrated.** There is no production data. Several contract changes (unique `Task.signature`, payout columns, mode stamps) are incompatible with rows the old code wrote: duplicate signatures, `abkdkdkd` payouts, permanently locked balances. After Tasks 9 and 12, recreate your development database: `dropdb <name> && createdb <name> && (cd apps/backend && npx prisma db init)`. Task 16 documents this.
-- **Money rules.** (1) Read a task counter or worker balance for writing only through `lockTask` / `lockWorker` (Task 8), in the order Task then Worker. (2) A payout's signature is stored before it is broadcast. (3) Refund only on a definite `failed` outcome, never on `unknown`. (4) `PAYMENTS_MODE` is the only payments switch; simulated and chain-backed records never share a database.
+- **Money rules.** (1) Read a task counter or worker balance for writing only through `lockTask` / `lockWorker` (Task 8), in the order Task then Worker. (2) A payout's signature is stored before it is broadcast. (3) Refund only on a definite `failed` outcome, never on `unknown`. (4) `PAYMENTS_MODE` is the only payments switch; simulated and chain-backed records never share a database. (5) Row locks are `FOR NO KEY UPDATE`, never `FOR UPDATE`: inserting a `Submission` takes a key-share lock on the Task and Worker rows, and `FOR UPDATE` deadlocks against it (found and proven in Task 8). Nothing may update a key column (`id`, `address`) of Task or Worker under these locks. (6) `POST /v1/workers/payout` must read and write the worker balance only through `lockWorker` (Task 10); today it does not, and a vote landing between its read and write loses a reward.
 - After any edit to `apps/backend/src/prisma/contract.prisma`, run `npm run contract:emit -w backend` and commit `contract.json` and `contract.d.ts` with it. For a developer's existing database, apply with `npx prisma db update --db "$DATABASE_URL"` from `apps/backend` (see `apps/backend/.claude/skills/prisma-8/references/migrations.md` § *db update*).
 - Prisma 8 ORM is addressed as `db.orm.public.<Model>`; transactions are `db.transaction(async (tx) => …)` and inside them you must use `tx.orm`. Raw SQL is `db.raw.sql\`…\`` (see `references/queries.md` § *A raw-SQL lane*). Never invent `$transaction`, `.stream()` or `db.sql.raw`.
 - Lamports are `bigint` in the backend and strings on the wire. 1 SOL = `1_000_000_000` lamports. Default reward per vote stays `10_000_000` lamports (1 SOL / 100 votes) so existing tests keep their numbers.
@@ -658,9 +658,9 @@ it('GET /workers/nextTask — serves tasks oldest first and ends with 404', asyn
 - Produces, in `services/locks.ts`. From this task on, these are the **only** way a task counter or a worker balance is read for writing, in every route and service:
 
 ```ts
-/** SELECT … FROM "Task" WHERE id = $1 FOR UPDATE. Returns the fresh row, or null. */
+/** SELECT … FROM "Task" WHERE id = $1 FOR NO KEY UPDATE. Returns the fresh row, or null. */
 export async function lockTask(tx: Tx, taskId: number): Promise<TaskRow | null>;
-/** SELECT … FROM "Worker" WHERE id = $1 FOR UPDATE. Returns the fresh row, or null. */
+/** SELECT … FROM "Worker" WHERE id = $1 FOR NO KEY UPDATE. Returns the fresh row, or null. */
 export async function lockWorker(tx: Tx, workerId: number): Promise<WorkerRow | null>;
 ```
 
