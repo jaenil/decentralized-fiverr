@@ -6,6 +6,7 @@ import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { userMiddleware } from "../middleware/userMiddleware";
+import { getTaskResults } from "../services/taskResults";
 import { createTaskInput, getTaskSubmissions } from "../types";
 
 import { LAMPORTS_PER_SOL } from "../config";
@@ -154,12 +155,11 @@ router.get("/task", userMiddleware, async (req, res) => {
     if (task?.user_id !== user_id) {
         return res.status(403).json({ message: "Unauthorized" })
     }
-    const options = await db.orm.public.Option.where({ task_id: taskId }).include("submissions").all();
-    //TODO: need to change this so that I can get the count of each option (hint: use submissions )
-    res.status(200).json({
-        taskId,
-        options
-    });
+    const results = await getTaskResults(taskId);
+    if (!results) {
+        return res.status(404).json({ message: "Task not found" });
+    }
+    res.status(200).json(results);
 })
 
 //TODO get nonce endpoint ,additionally storing the nonce in the db 

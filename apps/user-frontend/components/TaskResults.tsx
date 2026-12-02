@@ -2,10 +2,11 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import type { OptionWithSubmissions } from "@repo/types";
+import type { OptionResult } from "@repo/types";
 
 interface Props {
-  options: OptionWithSubmissions[];
+  options: OptionResult[];
+  totalVotes: number;
 }
 
 function formatImageUrl(url: string): string {
@@ -34,9 +35,7 @@ function ResultImage({ url, index }: { url: string; index: number }) {
   );
 }
 
-export default function TaskResults({ options }: Props) {
-  const total = options.reduce((s, o) => s + o.submissionCount, 0);
-
+export default function TaskResults({ options, totalVotes: total }: Props) {
   return (
     <div className="flex flex-col gap-6">
       {options.length === 0 && (
@@ -44,7 +43,7 @@ export default function TaskResults({ options }: Props) {
       )}
       {options.map((opt, i) => {
         const pct =
-          total > 0 ? Math.round((opt.submissionCount / total) * 100) : 0;
+          total > 0 ? Math.round((opt.voteCount / total) * 100) : 0;
 
         return (
           <div key={opt.id} className="flex gap-4 items-center">
@@ -58,8 +57,8 @@ export default function TaskResults({ options }: Props) {
               <div className="flex justify-between text-sm">
                 <span className="text-zinc-400">Option {i + 1}</span>
                 <span className="font-semibold">
-                  {pct}% ({opt.submissionCount}{" "}
-                  {opt.submissionCount === 1 ? "vote" : "votes"})
+                  {pct}% ({opt.voteCount}{" "}
+                  {opt.voteCount === 1 ? "vote" : "votes"})
                 </span>
               </div>
               <div className="h-3 rounded-full bg-zinc-800 overflow-hidden">

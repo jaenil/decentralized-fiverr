@@ -9,13 +9,13 @@ vi.mock("next/image", () => ({
 it("shows image fallback after loading fails", () => {
   render(
     <TaskResults
+      totalVotes={0}
       options={[
         {
           id: 1,
           task_id: 7,
           image_url: "https://d3bjd59ge2rr0k.cloudfront.net/a.png",
-          submissions: [],
-          submissionCount: 0,
+          voteCount: 0,
         },
       ]}
     />,
@@ -25,7 +25,7 @@ it("shows image fallback after loading fails", () => {
   expect(screen.getByText("Total votes: 0")).toBeVisible();
 });
 it("shows empty results without invalid percentages", () => {
-  render(<TaskResults options={[]} />);
+  render(<TaskResults options={[]} totalVotes={0} />);
   expect(screen.getByText(/No thumbnail options/)).toBeVisible();
   expect(screen.getByText("Total votes: 0")).toBeVisible();
 });

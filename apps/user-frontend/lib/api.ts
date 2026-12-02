@@ -92,30 +92,14 @@ export async function createTask(
   return data;
 }
 
-export interface TaskResultsWire {
-  taskId: number;
-  options: Array<{
-    id: number;
-    image_url: string;
-    task_id: number;
-    submissions: unknown[];
-  }>;
-}
-
 /** GET /v1/users/task?taskId=n — fetch task results */
 export async function getTaskResults(
   taskId: number,
 ): Promise<TaskResultsResponse> {
-  const { data } = await apiClient.get<TaskResultsWire>(`/v1/users/task`, {
+  const { data } = await apiClient.get<TaskResultsResponse>(`/v1/users/task`, {
     params: { taskId },
   });
-  return {
-    ...data,
-    options: data.options.map((option) => ({
-      ...option,
-      submissionCount: option.submissions.length,
-    })),
-  };
+  return data;
 }
 
 // Ownership errors also use 403; expire only recognized authentication failures.

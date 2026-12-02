@@ -22,19 +22,25 @@ export interface CreateTaskResponse {
   id: number;
 }
 
-export interface OptionWithSubmissions {
+export type TaskStatus = "ACTIVE" | "COMPLETED" | "EXHAUSTED";
+
+export interface OptionResult {
   id: number;
   image_url: string;
   task_id: number;
-  submissions: unknown[];     // raw rows from backend
-  submissionCount: number;   // derived on the client from submissions.length
+  voteCount: number;
 }
-
-export type SubmissionCount = OptionWithSubmissions;
 
 export interface TaskResultsResponse {
   taskId: number;
-  options: OptionWithSubmissions[];
+  title: string;
+  status: TaskStatus;
+  submissionCount: number;
+  maxSubmissions: number;
+  /** lamports as string */
+  amount: string;
+  totalVotes: number;
+  options: OptionResult[];
 }
 
 // ─── Worker API types ──────────────────────────────────────────────────────

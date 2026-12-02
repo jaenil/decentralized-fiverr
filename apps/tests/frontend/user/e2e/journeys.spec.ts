@@ -125,14 +125,13 @@ test("creates a task through uploads and refreshes results", async ({
       await route.fulfill({
         json: {
           taskId: 7,
-          options: [
-            {
-              id: 1,
-              task_id: 7,
-              image_url: "",
-              submissions: Array(votes).fill({ id: 1 }),
-            },
-          ],
+          title: "Thumbnail vote",
+          status: "ACTIVE",
+          submissionCount: votes,
+          maxSubmissions: 100,
+          amount: "1000000000",
+          totalVotes: votes,
+          options: [{ id: 1, task_id: 7, image_url: "", voteCount: votes }],
         },
       });
       return true;

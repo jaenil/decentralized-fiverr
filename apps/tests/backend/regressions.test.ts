@@ -103,11 +103,7 @@ describe("Database regression coverage", () => {
       headers: headers(user.token),
     });
     expect(detail.status).toBe(200);
-    expect(
-      detail.data.options.flatMap(
-        (option: { submissions: unknown[] }) => option.submissions,
-      ),
-    ).toHaveLength(1);
+    expect(detail.data.totalVotes).toBe(1);
   });
 });
 

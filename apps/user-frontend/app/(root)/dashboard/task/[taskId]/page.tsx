@@ -5,7 +5,13 @@ import axios from "axios";
 import { getTaskResults } from "@/lib/api";
 import { parseTaskId } from "@/lib/task-input";
 import TaskResults from "@/components/TaskResults";
-import type { TaskResultsResponse } from "@repo/types";
+import type { TaskResultsResponse, TaskStatus } from "@repo/types";
+
+const STATUS_LABELS: Record<TaskStatus, string> = {
+  ACTIVE: "Active",
+  COMPLETED: "Completed",
+  EXHAUSTED: "Exhausted",
+};
 
 export default function TaskResultsPage() {
   const { taskId: rawId } = useParams<{ taskId: string }>();
@@ -71,7 +77,23 @@ export default function TaskResultsPage() {
           {error}
         </p>
       )}
-      {currentData && <TaskResults options={currentData.options} />}
+      {currentData && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-xl font-semibold">{currentData.title}</h2>
+            <span className="rounded-full bg-zinc-800 px-3 py-1 text-sm">
+              {STATUS_LABELS[currentData.status]}
+            </span>
+            <span className="text-sm text-zinc-400">
+              {currentData.submissionCount} / {currentData.maxSubmissions} votes
+            </span>
+          </div>
+          <TaskResults
+            options={currentData.options}
+            totalVotes={currentData.totalVotes}
+          />
+        </>
+      )}
     </div>
   );
 }

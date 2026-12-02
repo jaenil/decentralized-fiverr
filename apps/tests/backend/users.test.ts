@@ -226,21 +226,22 @@ describe('Users API — End-to-End', () => {
 
   // ─── 4. GET TASK ────────────────────────────────────────────────────────────
 
-  it('GET /users/task?taskId=N — happy path: returns task and options array', async () => {
+  it('GET /users/task — returns counts, status and totals; zero votes gives voteCount 0 for every option', async () => {
+    const taskId = createdTaskId;
     const res = await http.get(`${API_URL}/users/task`, {
-      params: { taskId: createdTaskId },
+      params: { taskId },
       headers: { Authorization: `Bearer ${userToken}` },
     });
-
     expect(res.status).toBe(200);
-    expect(Number(res.data.taskId)).toBe(createdTaskId);
-    expect(Array.isArray(res.data.options)).toBe(true);
-    expect(res.data.options.length).toBeGreaterThanOrEqual(2);
-    res.data.options.forEach((opt: any) => {
-      expect(opt).toHaveProperty('id');
-      expect(opt).toHaveProperty('image_url');
-      expect(opt).toHaveProperty('submissions');
+    expect(res.data).toMatchObject({
+      taskId, title: expect.any(String), status: 'ACTIVE',
+      submissionCount: 0, maxSubmissions: 100, amount: '1000000000', totalVotes: 0,
     });
+    expect(res.data.options).toHaveLength(2);
+    for (const option of res.data.options) {
+      expect(option).toEqual({ id: expect.any(Number), image_url: expect.any(String), task_id: taskId, voteCount: 0 });
+      expect(option).not.toHaveProperty('submissions');
+    }
   });
 
   it('GET /users/task — ownership check: different user returns 403 Unauthorized', async () => {
