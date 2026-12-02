@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import Dashboard from "@/app/(root)/dashboard/page";
 const push = vi.hoisted(() => vi.fn());
@@ -54,4 +54,22 @@ it("lists the customer's tasks as links to their results", async () => {
 it("shows an empty state when there are no tasks", async () => {
   render(<Dashboard />);
   expect(await screen.findByText("No tasks yet.")).toBeVisible();
+});
+it("shows a loading status while tasks load, then removes it", async () => {
+  let resolve!: (v: { tasks: [] }) => void;
+  listTasks.mockReturnValue(new Promise((r) => (resolve = r)));
+  render(<Dashboard />);
+  expect(screen.getByRole("status")).toHaveTextContent("Loading your tasks");
+  expect(screen.queryByText("No tasks yet.")).toBeNull();
+  resolve({ tasks: [] });
+  expect(await screen.findByText("No tasks yet.")).toBeVisible();
+  expect(screen.queryByRole("status")).toBeNull();
+});
+it("shows an error and neither list nor empty state when loading fails", async () => {
+  listTasks.mockRejectedValue(new Error("Network down"));
+  render(<Dashboard />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Network down");
+  await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  expect(screen.queryByText("No tasks yet.")).toBeNull();
+  expect(screen.queryByRole("list")).toBeNull();
 });

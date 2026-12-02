@@ -264,6 +264,14 @@ describe('Users API — End-to-End', () => {
     expect((await http.get(`${API_URL}/users/tasks`)).status).toBe(401);
   });
 
+  it('GET /users/tasks — role isolation: worker token returns 403 Invalid or expired token', async () => {
+    const worker = await signupWorker();
+    const res = await http.get(`${API_URL}/users/tasks`, { headers: auth(worker.token) });
+    expect(res.status).toBe(403);
+    expect(res.data.message).toBe('Invalid or expired token.');
+    expect(res.data).not.toHaveProperty('tasks');
+  });
+
   // ─── 4. GET TASK ────────────────────────────────────────────────────────────
 
   it('GET /users/task — returns counts, status and totals; zero votes gives voteCount 0 for every option', async () => {

@@ -63,6 +63,11 @@ function TaskList() {
           {error}
         </p>
       )}
+      {tasks === null && !error && (
+        <p role="status" className="text-zinc-400">
+          Loading your tasks…
+        </p>
+      )}
       {tasks && tasks.length === 0 && (
         <p className="text-zinc-400">No tasks yet.</p>
       )}
