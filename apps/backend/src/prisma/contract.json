@@ -33,6 +33,19 @@
     "namespaces": {
       "public": {
         "enum": {
+          "PaymentsMode": {
+            "codecId": "pg/text@1",
+            "members": [
+              {
+                "name": "SIMULATED",
+                "value": "SIMULATED"
+              },
+              {
+                "name": "SOLANA",
+                "value": "SOLANA"
+              }
+            ]
+          },
           "TaskStatus": {
             "codecId": "pg/text@1",
             "members": [
@@ -155,6 +168,13 @@
                   "kind": "scalar"
                 }
               },
+              "failure_reason": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -162,8 +182,28 @@
                   "kind": "scalar"
                 }
               },
-              "signature": {
+              "last_valid_block_height": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/int8@1",
+                  "kind": "scalar"
+                }
+              },
+              "mode": {
                 "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                },
+                "valueSet": {
+                  "entityKind": "enum",
+                  "entityName": "PaymentsMode",
+                  "namespaceId": "public",
+                  "plane": "domain"
+                }
+              },
+              "signature": {
+                "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
@@ -190,14 +230,40 @@
                 }
               }
             },
-            "relations": {},
+            "relations": {
+              "worker": {
+                "cardinality": "N:1",
+                "nullable": false,
+                "on": {
+                  "localFields": [
+                    "worker_id"
+                  ],
+                  "targetFields": [
+                    "id"
+                  ]
+                },
+                "to": {
+                  "model": "Worker",
+                  "namespace": "public"
+                }
+              }
+            },
             "storage": {
               "fields": {
                 "amount": {
                   "column": "amount"
                 },
+                "failure_reason": {
+                  "column": "failure_reason"
+                },
                 "id": {
                   "column": "id"
+                },
+                "last_valid_block_height": {
+                  "column": "last_valid_block_height"
+                },
+                "mode": {
+                  "column": "mode"
                 },
                 "signature": {
                   "column": "signature"
@@ -541,6 +607,13 @@
                   "kind": "scalar"
                 }
               },
+              "paid_amount": {
+                "nullable": false,
+                "type": {
+                  "codecId": "pg/int8@1",
+                  "kind": "scalar"
+                }
+              },
               "pending_amount": {
                 "nullable": false,
                 "type": {
@@ -550,6 +623,21 @@
               }
             },
             "relations": {
+              "payouts": {
+                "cardinality": "1:N",
+                "on": {
+                  "localFields": [
+                    "id"
+                  ],
+                  "targetFields": [
+                    "worker_id"
+                  ]
+                },
+                "to": {
+                  "model": "Payouts",
+                  "namespace": "public"
+                }
+              },
               "submissions": {
                 "cardinality": "1:N",
                 "on": {
@@ -576,6 +664,9 @@
                 },
                 "locked_amount": {
                   "column": "locked_amount"
+                },
+                "paid_amount": {
+                  "column": "paid_amount"
                 },
                 "pending_amount": {
                   "column": "pending_amount"
@@ -654,6 +745,11 @@
             "Payouts": {
               "checks": [
                 {
+                  "expression": "\"mode\" IN ('SIMULATED', 'SOLANA')",
+                  "name": "Payouts_mode_check_22235670",
+                  "prefix": "Payouts_mode_check"
+                },
+                {
                   "expression": "\"status\" IN ('PENDING', 'DONE', 'PROCESSING', 'FAILED')",
                   "name": "Payouts_status_check_e2b41c7f",
                   "prefix": "Payouts_status_check"
@@ -665,6 +761,11 @@
                   "nativeType": "int8",
                   "nullable": false
                 },
+                "failure_reason": {
+                  "codecId": "pg/text@1",
+                  "nativeType": "text",
+                  "nullable": true
+                },
                 "id": {
                   "codecId": "pg/int4@1",
                   "default": {
@@ -674,10 +775,30 @@
                   "nativeType": "int4",
                   "nullable": false
                 },
+                "last_valid_block_height": {
+                  "codecId": "pg/int8@1",
+                  "nativeType": "int8",
+                  "nullable": true
+                },
+                "mode": {
+                  "codecId": "pg/text@1",
+                  "default": {
+                    "kind": "literal",
+                    "value": "SIMULATED"
+                  },
+                  "nativeType": "text",
+                  "nullable": false,
+                  "valueSet": {
+                    "entityKind": "valueSet",
+                    "entityName": "PaymentsMode",
+                    "namespaceId": "public",
+                    "plane": "storage"
+                  }
+                },
                 "signature": {
                   "codecId": "pg/text@1",
                   "nativeType": "text",
-                  "nullable": false
+                  "nullable": true
                 },
                 "status": {
                   "codecId": "pg/text@1",
@@ -696,8 +817,34 @@
                   "nullable": false
                 }
               },
-              "foreignKeys": [],
-              "indexes": [],
+              "foreignKeys": [
+                {
+                  "source": {
+                    "columns": [
+                      "worker_id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Payouts"
+                  },
+                  "target": {
+                    "columns": [
+                      "id"
+                    ],
+                    "namespaceId": "public",
+                    "tableName": "Worker"
+                  }
+                }
+              ],
+              "indexes": [
+                {
+                  "columns": [
+                    "worker_id"
+                  ],
+                  "name": "Payouts_worker_id_idx_cb94dc7f",
+                  "prefix": "Payouts_worker_id_idx",
+                  "unique": false
+                }
+              ],
               "primaryKey": {
                 "columns": [
                   "id"
@@ -1013,6 +1160,15 @@
                   "nativeType": "int8",
                   "nullable": false
                 },
+                "paid_amount": {
+                  "codecId": "pg/int8@1",
+                  "default": {
+                    "kind": "literal",
+                    "value": "0"
+                  },
+                  "nativeType": "int8",
+                  "nullable": false
+                },
                 "pending_amount": {
                   "codecId": "pg/int8@1",
                   "default": {
@@ -1040,6 +1196,13 @@
             }
           },
           "valueSet": {
+            "PaymentsMode": {
+              "kind": "valueSet",
+              "values": [
+                "SIMULATED",
+                "SOLANA"
+              ]
+            },
             "TaskStatus": {
               "kind": "valueSet",
               "values": [
@@ -1063,7 +1226,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "dfc4ab538039f29ee421ceb0b00dae5b6217ec2a9f6a91d00623206a790829f2"
+    "storageHash": "b89a860bec7bbcbc5c7b3a85fde2701e9be1e5b618e6f953a889766441f37a7e"
   },
   "capabilities": {
     "postgres": {

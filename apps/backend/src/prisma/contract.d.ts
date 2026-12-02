@@ -34,7 +34,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'dfc4ab538039f29ee421ceb0b00dae5b6217ec2a9f6a91d00623206a790829f2'>;
+  StorageHashBase<'b89a860bec7bbcbc5c7b3a85fde2701e9be1e5b618e6f953a889766441f37a7e'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
@@ -256,8 +256,11 @@ export type FieldOutputTypes = {
     };
     readonly Payouts: {
       readonly amount: CodecTypes['pg/int8@1']['output'];
+      readonly failure_reason: CodecTypes['pg/text@1']['output'] | null;
       readonly id: CodecTypes['pg/int4@1']['output'];
-      readonly signature: CodecTypes['pg/text@1']['output'];
+      readonly last_valid_block_height: CodecTypes['pg/int8@1']['output'] | null;
+      readonly mode: 'SIMULATED' | 'SOLANA';
+      readonly signature: CodecTypes['pg/text@1']['output'] | null;
       readonly status: 'PENDING' | 'DONE' | 'PROCESSING' | 'FAILED';
       readonly worker_id: CodecTypes['pg/int4@1']['output'];
     };
@@ -288,6 +291,7 @@ export type FieldOutputTypes = {
       readonly address: CodecTypes['pg/text@1']['output'];
       readonly id: CodecTypes['pg/int4@1']['output'];
       readonly locked_amount: CodecTypes['pg/int8@1']['output'];
+      readonly paid_amount: CodecTypes['pg/int8@1']['output'];
       readonly pending_amount: CodecTypes['pg/int8@1']['output'];
     };
   };
@@ -301,8 +305,11 @@ export type FieldInputTypes = {
     };
     readonly Payouts: {
       readonly amount: CodecTypes['pg/int8@1']['input'];
+      readonly failure_reason: CodecTypes['pg/text@1']['input'] | null;
       readonly id: CodecTypes['pg/int4@1']['input'];
-      readonly signature: CodecTypes['pg/text@1']['input'];
+      readonly last_valid_block_height: CodecTypes['pg/int8@1']['input'] | null;
+      readonly mode: 'SIMULATED' | 'SOLANA';
+      readonly signature: CodecTypes['pg/text@1']['input'] | null;
       readonly status: 'PENDING' | 'DONE' | 'PROCESSING' | 'FAILED';
       readonly worker_id: CodecTypes['pg/int4@1']['input'];
     };
@@ -333,6 +340,7 @@ export type FieldInputTypes = {
       readonly address: CodecTypes['pg/text@1']['input'];
       readonly id: CodecTypes['pg/int4@1']['input'];
       readonly locked_amount: CodecTypes['pg/int8@1']['input'];
+      readonly paid_amount: CodecTypes['pg/int8@1']['input'];
       readonly pending_amount: CodecTypes['pg/int8@1']['input'];
     };
   };
@@ -346,8 +354,11 @@ export type StorageColumnTypes = {
     };
     readonly Payouts: {
       readonly amount: CodecTypes['pg/int8@1']['output'];
+      readonly failure_reason: CodecTypes['pg/text@1']['output'] | null;
       readonly id: CodecTypes['pg/int4@1']['output'];
-      readonly signature: CodecTypes['pg/text@1']['output'];
+      readonly last_valid_block_height: CodecTypes['pg/int8@1']['output'] | null;
+      readonly mode: 'SIMULATED' | 'SOLANA';
+      readonly signature: CodecTypes['pg/text@1']['output'] | null;
       readonly status: 'PENDING' | 'DONE' | 'PROCESSING' | 'FAILED';
       readonly worker_id: CodecTypes['pg/int4@1']['output'];
     };
@@ -378,6 +389,7 @@ export type StorageColumnTypes = {
       readonly address: CodecTypes['pg/text@1']['output'];
       readonly id: CodecTypes['pg/int4@1']['output'];
       readonly locked_amount: CodecTypes['pg/int8@1']['output'];
+      readonly paid_amount: CodecTypes['pg/int8@1']['output'];
       readonly pending_amount: CodecTypes['pg/int8@1']['output'];
     };
   };
@@ -391,8 +403,11 @@ export type StorageColumnInputTypes = {
     };
     readonly Payouts: {
       readonly amount: CodecTypes['pg/int8@1']['input'];
+      readonly failure_reason: CodecTypes['pg/text@1']['input'] | null;
       readonly id: CodecTypes['pg/int4@1']['input'];
-      readonly signature: CodecTypes['pg/text@1']['input'];
+      readonly last_valid_block_height: CodecTypes['pg/int8@1']['input'] | null;
+      readonly mode: 'SIMULATED' | 'SOLANA';
+      readonly signature: CodecTypes['pg/text@1']['input'] | null;
       readonly status: 'PENDING' | 'DONE' | 'PROCESSING' | 'FAILED';
       readonly worker_id: CodecTypes['pg/int4@1']['input'];
     };
@@ -423,6 +438,7 @@ export type StorageColumnInputTypes = {
       readonly address: CodecTypes['pg/text@1']['input'];
       readonly id: CodecTypes['pg/int4@1']['input'];
       readonly locked_amount: CodecTypes['pg/int8@1']['input'];
+      readonly paid_amount: CodecTypes['pg/int8@1']['input'];
       readonly pending_amount: CodecTypes['pg/int8@1']['input'];
     };
   };
@@ -439,11 +455,15 @@ export namespace Models {
   };
   export type public_Payouts = {
     amount: CodecTypes['pg/int8@1']['output'];
+    failure_reason: CodecTypes['pg/text@1']['output'] | null;
     id: CodecTypes['pg/int4@1']['output'];
-    signature: CodecTypes['pg/text@1']['output'];
+    last_valid_block_height: CodecTypes['pg/int8@1']['output'] | null;
+    mode: 'SIMULATED' | 'SOLANA';
+    signature: CodecTypes['pg/text@1']['output'] | null;
     status: 'PENDING' | 'DONE' | 'PROCESSING' | 'FAILED';
     worker_id: CodecTypes['pg/int4@1']['output'];
-    readonly [RelationKeys]?: never;
+    worker: public_Worker;
+    readonly [RelationKeys]?: 'worker';
   };
   export type public_Submission = {
     id: CodecTypes['pg/int4@1']['output'];
@@ -481,9 +501,11 @@ export namespace Models {
     address: CodecTypes['pg/text@1']['output'];
     id: CodecTypes['pg/int4@1']['output'];
     locked_amount: CodecTypes['pg/int8@1']['output'];
+    paid_amount: CodecTypes['pg/int8@1']['output'];
     pending_amount: CodecTypes['pg/int8@1']['output'];
+    payouts: public_Payouts[];
     submissions: public_Submission[];
-    readonly [RelationKeys]?: 'submissions';
+    readonly [RelationKeys]?: 'payouts' | 'submissions';
   };
 }
 
@@ -570,6 +592,11 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/int8@1';
                   readonly nullable: false;
                 };
+                readonly failure_reason: {
+                  readonly nativeType: 'text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                };
                 readonly id: {
                   readonly nativeType: 'int4';
                   readonly codecId: 'pg/int4@1';
@@ -579,10 +606,24 @@ type ContractBase = Omit<
                     readonly expression: 'autoincrement()';
                   };
                 };
-                readonly signature: {
+                readonly last_valid_block_height: {
+                  readonly nativeType: 'int8';
+                  readonly codecId: 'pg/int8@1';
+                  readonly nullable: true;
+                };
+                readonly mode: {
                   readonly nativeType: 'text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'SIMULATED'>;
+                  };
+                };
+                readonly signature: {
+                  readonly nativeType: 'text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                 };
                 readonly status: {
                   readonly nativeType: 'text';
@@ -597,8 +638,28 @@ type ContractBase = Omit<
               };
               primaryKey: { readonly columns: readonly ['id'] };
               uniques: readonly [];
-              indexes: readonly [];
-              foreignKeys: readonly [];
+              indexes: readonly [
+                {
+                  readonly name: 'Payouts_worker_id_idx_cb94dc7f';
+                  readonly prefix: 'Payouts_worker_id_idx';
+                  readonly columns: readonly ['worker_id'];
+                  readonly unique: false;
+                },
+              ];
+              foreignKeys: readonly [
+                {
+                  readonly source: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Payouts';
+                    readonly columns: readonly ['worker_id'];
+                  };
+                  readonly target: {
+                    readonly namespaceId: 'public' & NamespaceId;
+                    readonly tableName: 'Worker';
+                    readonly columns: readonly ['id'];
+                  };
+                },
+              ];
             };
             readonly Submission: {
               columns: {
@@ -849,6 +910,15 @@ type ContractBase = Omit<
                     readonly value: DefaultLiteralValue<'pg/int8@1', '0'>;
                   };
                 };
+                readonly paid_amount: {
+                  readonly nativeType: 'int8';
+                  readonly codecId: 'pg/int8@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/int8@1', '0'>;
+                  };
+                };
                 readonly pending_amount: {
                   readonly nativeType: 'int8';
                   readonly codecId: 'pg/int8@1';
@@ -866,6 +936,10 @@ type ContractBase = Omit<
             };
           };
           readonly valueSet: {
+            readonly PaymentsMode: {
+              readonly kind: 'valueSet';
+              readonly values: readonly ['SIMULATED', 'SOLANA'];
+            };
             readonly TaskStatus: {
               readonly kind: 'valueSet';
               readonly values: readonly ['ACTIVE', 'COMPLETED', 'EXHAUSTED'];
@@ -952,12 +1026,24 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int8@1' };
               };
+              readonly failure_reason: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
-              readonly signature: {
+              readonly last_valid_block_height: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int8@1' };
+              };
+              readonly mode: {
                 readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly signature: {
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly status: {
@@ -969,13 +1055,29 @@ type ContractBase = Omit<
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
               };
             };
-            readonly relations: Record<string, never>;
+            readonly relations: {
+              readonly worker: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Worker';
+                };
+                readonly cardinality: 'N:1';
+                readonly nullable: false;
+                readonly on: {
+                  readonly localFields: readonly ['worker_id'];
+                  readonly targetFields: readonly ['id'];
+                };
+              };
+            };
             readonly storage: {
               readonly table: 'Payouts';
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly amount: { readonly column: 'amount' };
+                readonly failure_reason: { readonly column: 'failure_reason' };
                 readonly id: { readonly column: 'id' };
+                readonly last_valid_block_height: { readonly column: 'last_valid_block_height' };
+                readonly mode: { readonly column: 'mode' };
                 readonly signature: { readonly column: 'signature' };
                 readonly status: { readonly column: 'status' };
                 readonly worker_id: { readonly column: 'worker_id' };
@@ -1180,12 +1282,27 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int8@1' };
               };
+              readonly paid_amount: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int8@1' };
+              };
               readonly pending_amount: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int8@1' };
               };
             };
             readonly relations: {
+              readonly payouts: {
+                readonly to: {
+                  readonly namespace: 'public' & NamespaceId;
+                  readonly model: 'Payouts';
+                };
+                readonly cardinality: '1:N';
+                readonly on: {
+                  readonly localFields: readonly ['id'];
+                  readonly targetFields: readonly ['worker_id'];
+                };
+              };
               readonly submissions: {
                 readonly to: {
                   readonly namespace: 'public' & NamespaceId;
@@ -1205,12 +1322,20 @@ type ContractBase = Omit<
                 readonly address: { readonly column: 'address' };
                 readonly id: { readonly column: 'id' };
                 readonly locked_amount: { readonly column: 'locked_amount' };
+                readonly paid_amount: { readonly column: 'paid_amount' };
                 readonly pending_amount: { readonly column: 'pending_amount' };
               };
             };
           };
         };
         readonly enum: {
+          readonly PaymentsMode: {
+            readonly codecId: 'pg/text@1';
+            readonly members: readonly [
+              { readonly name: 'SIMULATED'; readonly value: 'SIMULATED' },
+              { readonly name: 'SOLANA'; readonly value: 'SOLANA' },
+            ];
+          };
           readonly TaskStatus: {
             readonly codecId: 'pg/text@1';
             readonly members: readonly [

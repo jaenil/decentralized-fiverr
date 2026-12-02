@@ -1,0 +1,10 @@
+{
+  // Type-checks the hand-run scripts in scripts/ (with the src files they import). Never emits:
+  // tsconfig.json keeps rootDir ./src so the build output layout (dist/index.js) is unchanged.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "include": ["scripts/**/*", "src/**/*"]
+}
