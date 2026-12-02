@@ -5,6 +5,7 @@ import type {
   CreateTaskPayload,
   CreateTaskResponse,
   TaskResultsResponse,
+  TaskListResponse,
 } from "@repo/types";
 
 // ─── Axios instance ────────────────────────────────────────────────────────
@@ -99,6 +100,12 @@ export async function getTaskResults(
   const { data } = await apiClient.get<TaskResultsResponse>(`/v1/users/task`, {
     params: { taskId },
   });
+  return data;
+}
+
+/** GET /v1/users/tasks — list the caller's tasks, newest first */
+export async function listTasks(): Promise<TaskListResponse> {
+  const { data } = await apiClient.get<TaskListResponse>("/v1/users/tasks");
   return data;
 }
 

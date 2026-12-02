@@ -34,6 +34,23 @@ test("wallet login signs the backend nonce, persists on refresh, and logs out", 
       await route.fulfill({ json: { token: "test-user-token" } });
       return true;
     }
+    if (url.pathname === "/v1/users/tasks") {
+      await route.fulfill({
+        json: {
+          tasks: [
+            {
+              id: 7,
+              title: "Thumbnail vote",
+              status: "ACTIVE",
+              submissionCount: 3,
+              maxSubmissions: 100,
+              amount: "1000000000",
+            },
+          ],
+        },
+      });
+      return true;
+    }
     return false;
   });
   await page.goto("/login");
@@ -43,6 +60,9 @@ test("wallet login signs the backend nonce, persists on refresh, and logs out", 
     .getByRole("button", { name: "Sign In with Wallet", exact: true })
     .click();
   await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(
+    page.getByRole("link", { name: /Thumbnail vote/ }),
+  ).toHaveAttribute("href", "/dashboard/task/7");
   expect(signed).toBe(true);
   expect(await page.evaluate(() => window.__signedMessages)).toEqual([
     "exact server nonce",
@@ -211,6 +231,10 @@ test("a second open tab does not erase a successful wallet login", async ({
     }
     if (path === "/v1/users/signup") {
       await route.fulfill({ json: { token: "two-tab-token" } });
+      return true;
+    }
+    if (path === "/v1/users/tasks") {
+      await route.fulfill({ json: { tasks: [] } });
       return true;
     }
     return false;

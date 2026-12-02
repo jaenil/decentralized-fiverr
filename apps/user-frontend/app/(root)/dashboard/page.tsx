@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { parseTaskId } from "@/lib/task-input";
+import { useTasks } from "@/hooks/useTasks";
+import type { TaskSummary } from "@repo/types";
 
 export default function DashboardPage() {
   return (
@@ -30,7 +32,59 @@ export default function DashboardPage() {
           <TaskIdForm />
         </div>
       </div>
+
+      <TaskList />
     </div>
+  );
+}
+
+// The customer's own tasks, newest first
+function TaskList() {
+  const { fetchTaskList, error } = useTasks();
+  const [tasks, setTasks] = useState<TaskSummary[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchTaskList()
+      .then((res) => {
+        if (active) setTasks(res.tasks);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [fetchTaskList]);
+
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-2xl font-semibold">Your tasks</h2>
+      {error && (
+        <p role="alert" className="text-red-400">
+          {error}
+        </p>
+      )}
+      {tasks && tasks.length === 0 && (
+        <p className="text-zinc-400">No tasks yet.</p>
+      )}
+      {tasks && tasks.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {tasks.map((task) => (
+            <li key={task.id}>
+              <Link
+                href={`/dashboard/task/${task.id}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-700 px-4 py-3 hover:bg-zinc-800 transition"
+              >
+                <span className="font-medium">{task.title}</span>
+                <span className="text-sm text-zinc-400">
+                  {task.status} · {task.submissionCount} / {task.maxSubmissions}{" "}
+                  votes
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

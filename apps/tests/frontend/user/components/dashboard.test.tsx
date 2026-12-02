@@ -1,8 +1,20 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import Dashboard from "@/app/(root)/dashboard/page";
 const push = vi.hoisted(() => vi.fn());
+const listTasks = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("@/lib/api", () => ({
+  listTasks,
+  getPreSignedUrl: vi.fn(),
+  uploadToS3: vi.fn(),
+  createTask: vi.fn(),
+  getTaskResults: vi.fn(),
+}));
+beforeEach(() => {
+  listTasks.mockReset();
+  listTasks.mockResolvedValue({ tasks: [] });
+});
 it.each(["-2", "1.5", "abc", "0", "9007199254740992"])(
   "rejects invalid task ID %s",
   (id) => {
@@ -22,4 +34,24 @@ it("opens a valid task", () => {
   });
   fireEvent.click(screen.getByRole("button", { name: "Go" }));
   expect(push).toHaveBeenCalledWith("/dashboard/task/7");
+});
+it("lists the customer's tasks as links to their results", async () => {
+  listTasks.mockResolvedValue({
+    tasks: [
+      { id: 9, title: "Banner test", status: "ACTIVE", submissionCount: 3, maxSubmissions: 100, amount: "1000000000" },
+      { id: 4, title: "Logo test", status: "COMPLETED", submissionCount: 100, maxSubmissions: 100, amount: "1000000000" },
+    ],
+  });
+  render(<Dashboard />);
+  const banner = await screen.findByRole("link", { name: /Banner test/ });
+  expect(banner).toHaveAttribute("href", "/dashboard/task/9");
+  expect(banner).toHaveTextContent("3 / 100 votes");
+  expect(screen.getByRole("link", { name: /Logo test/ })).toHaveAttribute(
+    "href",
+    "/dashboard/task/4",
+  );
+});
+it("shows an empty state when there are no tasks", async () => {
+  render(<Dashboard />);
+  expect(await screen.findByText("No tasks yet.")).toBeVisible();
 });

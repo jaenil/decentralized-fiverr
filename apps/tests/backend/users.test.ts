@@ -224,6 +224,46 @@ describe('Users API — End-to-End', () => {
     expect(res.status).toBe(403);
   });
 
+  // ─── 3b. LIST TASKS ─────────────────────────────────────────────────────────
+
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const createTask = async (token: string): Promise<number> => {
+    const res = await http.post(
+      `${API_URL}/users/task`,
+      {
+        title: 'List test task',
+        signature: `sig_${Date.now()}_${Math.random()}`,
+        options: [
+          { imageUrl: 'https://example.com/thumb1.jpg' },
+          { imageUrl: 'https://example.com/thumb2.jpg' },
+        ],
+      },
+      { headers: auth(token) }
+    );
+    expect(res.status).toBe(200);
+    return res.data.id;
+  };
+
+  it('GET /users/tasks — returns only the caller\'s tasks, newest first', async () => {
+    const other = await signupUser();
+    const foreign = await createTask(other.token);
+    const first = await createTask(userToken);
+    const second = await createTask(userToken);
+    const res = await http.get(`${API_URL}/users/tasks`, { headers: auth(userToken) });
+    expect(res.status).toBe(200);
+    const ids = res.data.tasks.map((t: { id: number }) => t.id);
+    expect(ids.slice(0, 2)).toEqual([second, first]);
+    expect(ids).not.toContain(foreign);
+    const mine = await Promise.all(ids.map((id: number) =>
+      http.get(`${API_URL}/users/task`, { params: { taskId: id }, headers: auth(userToken) })));
+    expect(mine.every((r) => r.status === 200)).toBe(true);
+    expect(res.data.tasks[0]).toEqual({ id: second, title: expect.any(String), status: 'ACTIVE', submissionCount: 0, maxSubmissions: 100, amount: '1000000000' });
+  });
+
+  it('GET /users/tasks — no auth header: returns 401', async () => {
+    expect((await http.get(`${API_URL}/users/tasks`)).status).toBe(401);
+  });
+
   // ─── 4. GET TASK ────────────────────────────────────────────────────────────
 
   it('GET /users/task — returns counts, status and totals; zero votes gives voteCount 0 for every option', async () => {

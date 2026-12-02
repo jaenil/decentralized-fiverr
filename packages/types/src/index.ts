@@ -43,6 +43,20 @@ export interface TaskResultsResponse {
   options: OptionResult[];
 }
 
+export interface TaskSummary {
+  id: number;
+  title: string;
+  status: TaskStatus;
+  submissionCount: number;
+  maxSubmissions: number;
+  /** lamports as string */
+  amount: string;
+}
+
+export interface TaskListResponse {
+  tasks: TaskSummary[];
+}
+
 // ─── Worker API types ──────────────────────────────────────────────────────
 
 /**

@@ -9,6 +9,7 @@ import { userMiddleware } from "../middleware/userMiddleware";
 import { getTaskResults } from "../services/taskResults";
 import { createTaskInput, getTaskSubmissions } from "../types";
 
+import type { TaskListResponse, TaskStatus } from "@repo/types";
 import { LAMPORTS_PER_SOL } from "../config";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
@@ -160,6 +161,24 @@ router.get("/task", userMiddleware, async (req, res) => {
         return res.status(404).json({ message: "Task not found" });
     }
     res.status(200).json(results);
+})
+
+//list the caller's tasks, newest first
+router.get("/tasks", userMiddleware, async (req, res) => {
+    const tasks = await db.orm.public.Task.where({ user_id: req.body.userId })
+        .orderBy((t) => t.id.desc())
+        .all();
+    const body: TaskListResponse = {
+        tasks: tasks.map((task) => ({
+            id: task.id,
+            title: task.title,
+            status: task.status as TaskStatus,
+            submissionCount: task.submission_count,
+            maxSubmissions: task.max_submissions,
+            amount: task.amount.toString(),
+        })),
+    };
+    res.status(200).json(body);
 })
 
 //TODO get nonce endpoint ,additionally storing the nonce in the db 

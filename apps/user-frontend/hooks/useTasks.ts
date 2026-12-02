@@ -5,10 +5,11 @@ import {
   uploadToS3,
   createTask,
   getTaskResults,
+  listTasks,
 } from "@/lib/api";
 import { loadToken } from "@/lib/auth";
 import { imageValidation } from "@/lib/task-input";
-import type { TaskResultsResponse } from "@repo/types";
+import type { TaskListResponse, TaskResultsResponse } from "@repo/types";
 
 export function useTasks() {
   const [loading, setLoading] = useState(false);
@@ -142,5 +143,28 @@ export function useTasks() {
     },
     [],
   );
-  return { loading, error, uploadImage, submitTask, fetchResults };
+
+  const fetchTaskList = useCallback(async (): Promise<TaskListResponse> => {
+    setLoading(true);
+    setError(null);
+    try {
+      return await listTasks();
+    } catch (cause) {
+      if (mounted.current)
+        setError(
+          cause instanceof Error ? cause.message : "Failed to load tasks",
+        );
+      throw cause;
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  }, []);
+  return {
+    loading,
+    error,
+    uploadImage,
+    submitTask,
+    fetchResults,
+    fetchTaskList,
+  };
 }
