@@ -3,6 +3,7 @@ import axios from 'axios';
 import 'dotenv/config';
 import { createWallet, signedWorkerSignup, signupUser, signupWorker } from './helpers/auth';
 import bs58 from 'bs58';
+import { Client } from 'pg';
 
 const API_URL = process.env.API_URL || 'http://localhost:3000/v1';
 const http = axios.create({ validateStatus: () => true });
@@ -413,5 +414,48 @@ describe('Workers API — End-to-End', () => {
     // Nothing was mutated by reading: the owner's tasks are still ACTIVE with exactly one vote each.
     const list = await http.get(`${API_URL}/users/tasks`, { headers: auth(user.token) });
     for (const t of list.data.tasks) expect(t).toMatchObject({ status: 'ACTIVE', submissionCount: 1 });
+  });
+
+  it('GET /workers/nextTask — skips an at-cap task without serving or mutating it', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    const capped = await http.post(
+      `${API_URL}/users/task`,
+      {
+        title: 'At-cap task',
+        signature: `cap_sig_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        maxSubmissions: 1,
+        options: [{ imageUrl: 'https://example.com/cap-1.jpg' }, { imageUrl: 'https://example.com/cap-2.jpg' }],
+      },
+      { headers: auth(user.token) },
+    );
+    expect(capped.status).toBe(200);
+    const cappedId: number = capped.data.id;
+    const later = await createTask(user.token);
+
+    const pg = new Client({ connectionString: process.env.DATABASE_URL });
+    await pg.connect();
+    try {
+      // Inconsistent row on purpose: counter at the cap, but still ACTIVE and not done.
+      await pg.query('UPDATE "Task" SET submission_count = max_submissions WHERE id = $1', [cappedId]);
+      const snapshot = async () =>
+        (await pg.query('SELECT done, status::text AS status, submission_count, max_submissions FROM "Task" WHERE id = $1', [cappedId])).rows[0];
+      const seeded = await snapshot();
+      expect(seeded).toMatchObject({ done: false, status: 'ACTIVE' });
+
+      const seen: number[] = [];
+      for (;;) {
+        const res = await http.get(`${API_URL}/workers/nextTask`, { headers: auth(worker.token) });
+        if (res.status === 404) break;
+        expect(res.status).toBe(200);
+        seen.push(res.data.task.id);
+        expect((await vote(worker.token, res.data.task)).status).toBe(200);
+      }
+      expect(seen).toContain(later.taskId);
+      expect(seen).not.toContain(cappedId);
+      expect(await snapshot()).toEqual(seeded);
+    } finally {
+      await pg.end();
+    }
   });
 });
