@@ -4,6 +4,7 @@ import { db } from "../prisma/db";
 import { createSubmissionInput } from "../types";
 import { workerMiddleware } from "../middleware/workerMiddleware";
 import { getNextTask } from "../services/nextTask";
+import { lockTask, lockWorker } from "../services/locks";
 import { LAMPORTS_PER_SOL } from "../config";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
@@ -76,62 +77,65 @@ router.get("/nextTask", workerMiddleware, async (req, res) => {
 })
 
 //post(submission)
+// One transaction, locks in the fixed order Task -> Worker (services/locks.ts):
+// lockTask -> capacity/state checks -> duplicate check -> insert submission -> lockWorker -> credit -> count.
+type SubmissionOutcome = { status: number; body: unknown };
+
+const isDuplicateVote = (e: any): boolean => {
+    const err = e?.sqlState ? e : e?.cause;
+    return err?.sqlState === "23505" && (err?.constraint === undefined || err.constraint === "Submission_task_id_worker_id_key");
+};
+
 router.post("/submission", workerMiddleware, async (req, res) => {
     const parsedData = createSubmissionInput.safeParse(req.body)
     if (!parsedData.success) {
         return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
     }
-    const workerId = req.body.workerId;
-    // check the task exists or not 
-    const task = await db.orm.public.Task.where({ id: parsedData.data.taskId }).first();
-    if (!task) {
-        return res.status(404).json({ message: "Task not found" });
-    }
-    if (task.done || task.status !== "ACTIVE" || task.submission_count >= task.max_submissions) {
-        return res.status(400).json({ message: "Task is already completed" });
-    }
-    // check the option belongs to that task
-    const option = await db.orm.public.Option
-        .where({ id: parsedData.data.optionId, task_id: parsedData.data.taskId })
-        .first();
-    if (!option) {
-        return res.status(404).json({ message: "Option not found for this task" });
-    }
+    const workerId: number = req.body.workerId;
+    const { taskId, optionId } = parsedData.data;
     try {
-        const result = await db.transaction(async (tx) => {
-            const currentTask = await tx.orm.public.Task
-                .where({ id: parsedData.data.taskId })
-                .first();
-
-            if (!currentTask || currentTask.done || currentTask.status !== "ACTIVE" || currentTask.submission_count >= currentTask.max_submissions) {
-                if (currentTask && !currentTask.done) {
-                    await tx.orm.public.Task.where({ id: currentTask.id }).update({ done: true, status: "COMPLETED" });
+        const outcome = await db.transaction(async (tx): Promise<SubmissionOutcome> => {
+            const task = await lockTask(tx, taskId);
+            if (!task) {
+                return { status: 404, body: { message: "Task not found" } };
+            }
+            const atCap = task.submission_count >= task.max_submissions;
+            if (task.done || task.status !== "ACTIVE" || atCap) {
+                if (atCap && !task.done && task.status === "ACTIVE") {
+                    // Heal a legacy/inconsistent at-cap row; returning (not throwing) commits this write.
+                    await tx.orm.public.Task.where({ id: task.id }).update({ done: true, status: "COMPLETED" });
                 }
-                throw new Error("Task already completed");
+                return { status: 400, body: { message: "Task already completed" } };
+            }
+
+            const option = await tx.orm.public.Option.where({ id: optionId, task_id: taskId }).first();
+            if (!option) {
+                return { status: 404, body: { message: "Option not found for this task" } };
+            }
+
+            const existing = await tx.orm.public.Submission.where({ task_id: taskId, worker_id: workerId }).first();
+            if (existing) {
+                return { status: 409, body: { message: "Already voted on this task" } };
             }
 
             const submission = await tx.orm.public.Submission.create({
                 worker_id: workerId,
-                task_id: parsedData.data.taskId,
-                option_id: parsedData.data.optionId,
+                task_id: taskId,
+                option_id: optionId,
             });
 
-            const worker = await tx.orm.public.Worker.where({ id: workerId }).first();
+            const worker = await lockWorker(tx, workerId);
             if (!worker) {
                 throw new Error("Worker not found");
             }
-
-            // Dynamically credit worker using task's reward_per_vote
-            const rewardAmount = currentTask.reward_per_vote;
             await tx.orm.public.Worker
                 .where({ id: workerId })
-                .update({ pending_amount: worker.pending_amount + rewardAmount });
+                .update({ pending_amount: worker.pending_amount + task.reward_per_vote });
 
-            // Increment atomic submission_count and mark complete if limit reached
-            const newCount = currentTask.submission_count + 1;
-            const isCompleted = newCount >= currentTask.max_submissions;
+            const newCount = task.submission_count + 1;
+            const isCompleted = newCount >= task.max_submissions;
             await tx.orm.public.Task
-                .where({ id: currentTask.id })
+                .where({ id: task.id })
                 .update({
                     submission_count: newCount,
                     done: isCompleted,
@@ -139,20 +143,17 @@ router.post("/submission", workerMiddleware, async (req, res) => {
                 });
 
             const nextTask = await getNextTask(tx, workerId);
-            return {
-                submissionId: submission.id,
-                nextTask: nextTask
-            };
+            return { status: 200, body: { submissionId: submission.id, nextTask } };
         });
 
-        return res.status(200).json(result);
+        return res.status(outcome.status).json(outcome.body);
     } catch (e: any) {
         console.log(`transaction rolled back,error:${e}`);
         if (e?.message === "Worker not found") {
             return res.status(404).json({ message: "Worker not found" });
         }
-        if (e?.message === "Task already completed" || e?.message === "Task budget exhausted") {
-            return res.status(400).json({ message: e.message });
+        if (isDuplicateVote(e)) {
+            return res.status(409).json({ message: "Already voted on this task" });
         }
         return res.status(500).json({ message: "Failed to submit task" });
     }

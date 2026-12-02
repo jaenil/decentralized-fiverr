@@ -240,15 +240,15 @@ describe('Workers API — End-to-End', () => {
     expect('nextTask' in res.data).toBe(true);
   });
 
-  it('POST /workers/submission — duplicate submission: returns 500 (DB unique violation)', async () => {
+  it('POST /workers/submission — duplicate submission: returns 409 Already voted', async () => {
     const res = await http.post(
       `${API_URL}/workers/submission`,
       { taskId: seededTaskId, optionId: seededOptionId },
       { headers: { Authorization: `Bearer ${workerToken}` } }
     );
 
-    expect(res.status).toBe(500);
-    expect(res.data.message).toBe('Failed to submit task');
+    expect(res.status).toBe(409);
+    expect(res.data).toEqual({ message: 'Already voted on this task' });
   });
 
   // ─── 5. BALANCE & PAYOUT LIFECYCLE ─────────────────────────────────────────
@@ -454,6 +454,44 @@ describe('Workers API — End-to-End', () => {
       expect(seen).toContain(later.taskId);
       expect(seen).not.toContain(cappedId);
       expect(await snapshot()).toEqual(seeded);
+    } finally {
+      await pg.end();
+    }
+  });
+  it('POST /workers/submission — at-cap task still ACTIVE: returns 400 and heals it to COMPLETED', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    const created = await http.post(
+      `${API_URL}/users/task`,
+      {
+        title: 'At-cap heal task',
+        signature: `heal_sig_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        maxSubmissions: 2,
+        options: [{ imageUrl: 'https://example.com/heal-1.jpg' }, { imageUrl: 'https://example.com/heal-2.jpg' }],
+      },
+      { headers: auth(user.token) },
+    );
+    expect(created.status).toBe(200);
+    const taskId: number = created.data.id;
+    const detail = await http.get(`${API_URL}/users/task`, { params: { taskId }, headers: auth(user.token) });
+    const optionId: number = detail.data.options[0].id;
+
+    const pg = new Client({ connectionString: process.env.DATABASE_URL });
+    await pg.connect();
+    try {
+      // Inconsistent legacy row on purpose: counter at the cap, but still ACTIVE and not done.
+      await pg.query('UPDATE "Task" SET submission_count = max_submissions WHERE id = $1', [taskId]);
+      const snapshot = async () =>
+        (await pg.query('SELECT done, status::text AS status, submission_count FROM "Task" WHERE id = $1', [taskId])).rows[0];
+      expect(await snapshot()).toEqual({ done: false, status: 'ACTIVE', submission_count: 2 });
+
+      const res = await http.post(`${API_URL}/workers/submission`, { taskId, optionId }, { headers: auth(worker.token) });
+      expect(res.status).toBe(400);
+      expect(res.data).toEqual({ message: 'Task already completed' });
+
+      expect(await snapshot()).toEqual({ done: true, status: 'COMPLETED', submission_count: 2 });
+      const balance = await http.get(`${API_URL}/workers/balance`, { headers: auth(worker.token) });
+      expect(balance.data.pendingAmount).toBe('0');
     } finally {
       await pg.end();
     }

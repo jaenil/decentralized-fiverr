@@ -1,33 +1,6 @@
 import { describe, it, expect } from "vitest";
-import axios from "axios";
 import { signedSignup, signupUser, signupWorker } from "./helpers/auth";
-
-const API_URL = process.env.API_URL || "http://localhost:3000/v1";
-const http = axios.create({ validateStatus: () => true });
-const headers = (token: string) => ({ Authorization: `Bearer ${token}` });
-async function task(
-  token: string,
-  signature = `manual-test-${crypto.randomUUID()}`,
-) {
-  const result = await http.post(
-    `${API_URL}/users/task`,
-    {
-      signature,
-      options: [
-        { imageUrl: "https://example.com/a.jpg" },
-        { imageUrl: "https://example.com/b.jpg" },
-      ],
-    },
-    { headers: headers(token) },
-  );
-  expect(result.status).toBe(200);
-  const detail = await http.get(`${API_URL}/users/task`, {
-    params: { taskId: result.data.id },
-    headers: headers(token),
-  });
-  expect(detail.status).toBe(200);
-  return { taskId: result.data.id, optionId: detail.data.options[0].id };
-}
+import { API_URL, headers, http, task } from "./helpers/tasks";
 
 describe("Signed customer authentication", () => {
   it.each(["address", "nonce", "signature"] as const)(
@@ -88,8 +61,10 @@ describe("Database regression coverage", () => {
       ),
     );
     expect(results.map((result) => result.status).sort()).toEqual([
-      200, 500, 500, 500,
+      200, 409, 409, 409,
     ]);
+    for (const result of results.filter((r) => r.status === 409))
+      expect(result.data).toEqual({ message: "Already voted on this task" });
     const balance = await http.get(`${API_URL}/workers/balance`, {
       headers: headers(worker.token),
     });
@@ -168,9 +143,6 @@ describe("Known unfinished behavior — current contract", () => {
   );
   it.todo(
     "Verify payment sender, recipient, amount, confirmation and transaction reuse once RPC verification exists",
-  );
-  it.todo(
-    "Preserve both rewards for concurrent votes on DIFFERENT tasks with deterministic transaction barriers",
   );
   it.todo(
     "Confirm a payout and clear locked funds once transfer/confirmation exists",
