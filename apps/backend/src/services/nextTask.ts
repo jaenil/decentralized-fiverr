@@ -1,4 +1,4 @@
-import { db } from "./prisma/db";
+import { db } from "../prisma/db";
 
 export type TaskWithOptions = {
     id: number;
@@ -18,23 +18,18 @@ export type TaskWithOptions = {
     }[];
 } | null;
 
-export const getNextTask = async (workerId: number): Promise<TaskWithOptions> => {
-    const tasks = await db.orm.public.Task
+// Pure read: the lowest-id ACTIVE task this worker has not voted on. Accepts `db` or a transaction `tx`.
+export const getNextTask = async (
+    client: Pick<typeof db, "orm">,
+    workerId: number,
+): Promise<TaskWithOptions> => {
+    const tasks = await client.orm.public.Task
         .where({ done: false, status: "ACTIVE" })
         .where((t) => t.submissions.none((s) => s.worker_id.eq(workerId)))
         .include("options")
+        .orderBy((t) => t.id.asc())
+        .limit(1)
         .all();
 
-    for (const task of tasks) {
-        if (task.submission_count >= task.max_submissions) {
-            await db.orm.public.Task
-                .where({ id: task.id })
-                .update({ done: true, status: "COMPLETED" });
-            continue;
-        }
-
-        return task;
-    }
-
-    return null;
+    return tasks[0] ?? null;
 };

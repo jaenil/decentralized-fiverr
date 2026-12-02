@@ -3,7 +3,7 @@ import jwt from "jsonwebtoken";
 import { db } from "../prisma/db";
 import { createSubmissionInput } from "../types";
 import { workerMiddleware } from "../middleware/workerMiddleware";
-import { getNextTask } from "../db";
+import { getNextTask } from "../services/nextTask";
 import { LAMPORTS_PER_SOL } from "../config";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
@@ -66,7 +66,7 @@ router.post("/signup", async (req, res) => {
 //get(nextTask)
 router.get("/nextTask", workerMiddleware, async (req, res) => {
     const workerId = req.body.workerId
-    const task = await getNextTask(workerId);
+    const task = await getNextTask(db, workerId);
     if (!task) {
         return res.status(404).json({ message: "No more tasks left for you" });
     }
@@ -138,7 +138,7 @@ router.post("/submission", workerMiddleware, async (req, res) => {
                     status: isCompleted ? "COMPLETED" : "ACTIVE",
                 });
 
-            const nextTask = await getNextTask(workerId);
+            const nextTask = await getNextTask(tx, workerId);
             return {
                 submissionId: submission.id,
                 nextTask: nextTask

@@ -10,6 +10,33 @@ const http = axios.create({ validateStatus: () => true });
 const LAMPORTS_PER_SOL = 1_000_000_000;
 const EXPECTED_SUBMISSION_REWARD = Math.floor(0.01 * LAMPORTS_PER_SOL); // 10,000,000
 
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+const createTask = async (token: string): Promise<{ taskId: number }> => {
+  const res = await http.post(
+    `${API_URL}/users/task`,
+    {
+      title: 'Next-task determinism',
+      signature: `next_sig_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      options: [
+        { imageUrl: 'https://example.com/next-1.jpg' },
+        { imageUrl: 'https://example.com/next-2.jpg' },
+      ],
+    },
+    { headers: auth(token) },
+  );
+  if (res.status !== 200) throw new Error(`createTask failed: ${JSON.stringify(res.data)}`);
+  return { taskId: res.data.id };
+};
+
+// POST /workers/submission on the task's first option.
+const vote = (token: string, task: { id: number; options: { id: number }[] }) =>
+  http.post(
+    `${API_URL}/workers/submission`,
+    { taskId: task.id, optionId: task.options[0].id },
+    { headers: auth(token) },
+  );
+
 describe('Workers API — End-to-End', () => {
   let workerToken: string;
   let workerWalletId: string;
@@ -350,5 +377,41 @@ describe('Workers API — End-to-End', () => {
       headers: { Authorization: `Bearer ${worker.token}` },
     });
     expect(balance.data.pendingAmount).toBe('50000000');
+  });
+
+  // ─── 7. NEXT TASK DETERMINISM ──────────────────────────────────────────────
+
+  it('GET /workers/nextTask — reading is repeatable and changes nothing', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    await createTask(user.token);
+    const before = await http.get(`${API_URL}/users/tasks`, { headers: auth(user.token) });
+    const reads = await Promise.all([1, 2, 3].map(() => http.get(`${API_URL}/workers/nextTask`, { headers: auth(worker.token) })));
+    expect(new Set(reads.map((r) => r.data.task.id)).size).toBe(1);
+    const after = await http.get(`${API_URL}/users/tasks`, { headers: auth(user.token) });
+    expect(after.data).toEqual(before.data);
+  });
+
+  it('GET /workers/nextTask — serves tasks oldest first and ends with 404', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    const a = await createTask(user.token);
+    const b = await createTask(user.token);
+    // Older tasks from other tests share the database, so assert ordering, not absolute ids.
+    const seen: number[] = [];
+    for (;;) {
+      const res = await http.get(`${API_URL}/workers/nextTask`, { headers: auth(worker.token) });
+      if (res.status === 404) break;
+      expect(res.status).toBe(200);
+      if (seen.length) expect(res.data.task.id).toBeGreaterThan(seen[seen.length - 1]);
+      seen.push(res.data.task.id);
+      await vote(worker.token, res.data.task);
+    }
+    expect(seen).toContain(a.taskId);
+    expect(seen).toContain(b.taskId);
+    expect(seen.indexOf(a.taskId)).toBeLessThan(seen.indexOf(b.taskId));
+    // Nothing was mutated by reading: the owner's tasks are still ACTIVE with exactly one vote each.
+    const list = await http.get(`${API_URL}/users/tasks`, { headers: auth(user.token) });
+    for (const t of list.data.tasks) expect(t).toMatchObject({ status: 'ACTIVE', submissionCount: 1 });
   });
 });
