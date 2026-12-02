@@ -6,8 +6,8 @@ export const createTaskInput = z.object({
     })).min(2),
     title: z.string().optional(),
     signature: z.string(),
-    maxSubmissions: z.coerce.number().int().positive().optional(),
-    totalBudget: z.coerce.number().positive().optional(),
+    maxSubmissions: z.coerce.number().int().min(1).max(1000).default(100),
+    totalBudgetSol: z.coerce.number().min(0.001).max(100).default(1),
 });
 
 export const createSubmissionInput = z.object({

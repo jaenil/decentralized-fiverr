@@ -62,6 +62,8 @@ export function useTasks() {
       files: File[];
       title?: string;
       signature: string;
+      maxSubmissions?: number;
+      totalBudgetSol?: number;
     }): Promise<number> => {
       if (inFlight.current) return inFlight.current;
       const attempt = ++generation.current;
@@ -100,6 +102,12 @@ export function useTasks() {
             {
               title: opts.title,
               signature: opts.signature,
+              ...(opts.maxSubmissions !== undefined && {
+                maxSubmissions: opts.maxSubmissions,
+              }),
+              ...(opts.totalBudgetSol !== undefined && {
+                totalBudgetSol: opts.totalBudgetSol,
+              }),
               options: imageUrls.map((imageUrl) => ({ imageUrl })),
             },
             abort.signal,

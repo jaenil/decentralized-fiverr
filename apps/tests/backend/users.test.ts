@@ -227,22 +227,41 @@ describe('Users API — End-to-End', () => {
   // ─── 3b. LIST TASKS ─────────────────────────────────────────────────────────
 
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const createTask = async (token: string): Promise<number> => {
-    const res = await http.post(
-      `${API_URL}/users/task`,
-      {
-        title: 'List test task',
-        signature: `sig_${Date.now()}_${Math.random()}`,
-        options: [
-          { imageUrl: 'https://example.com/thumb1.jpg' },
-          { imageUrl: 'https://example.com/thumb2.jpg' },
-        ],
-      },
-      { headers: auth(token) }
-    );
+  const validBody = () => ({
+    title: 'List test task',
+    signature: `sig_${Date.now()}_${Math.random()}`,
+    options: [
+      { imageUrl: 'https://example.com/thumb1.jpg' },
+      { imageUrl: 'https://example.com/thumb2.jpg' },
+    ],
+  });
+  const createTask = async (token: string, extra: Record<string, unknown> = {}): Promise<number> => {
+    const res = await http.post(`${API_URL}/users/task`, { ...validBody(), ...extra }, { headers: auth(token) });
     expect(res.status).toBe(200);
     return res.data.id;
   };
+
+  it('POST /users/task — custom budget and max votes set reward_per_vote', async () => {
+    const id = await createTask(userToken, { totalBudgetSol: 0.5, maxSubmissions: 10 });
+    const res = await http.get(`${API_URL}/users/task`, { params: { taskId: id }, headers: auth(userToken) });
+    expect(res.data).toMatchObject({ amount: '500000000', maxSubmissions: 10 });
+  });
+
+  it('POST /users/task — fractional budgets are rounded, not truncated by float error', async () => {
+    // 0.3 * 1e9 === 300000000.00000006 and 0.29 * 1e9 === 290000000 - epsilon-prone; exact lamports required
+    for (const [sol, lamports] of [[0.1, '100000000'], [0.3, '300000000'], [0.29, '290000000'], [1.001, '1001000000']] as const) {
+      const id = await createTask(userToken, { totalBudgetSol: sol, maxSubmissions: 1 });
+      const res = await http.get(`${API_URL}/users/task`, { params: { taskId: id }, headers: auth(userToken) });
+      expect(res.data.amount).toBe(lamports);
+    }
+  });
+
+  it('POST /users/task — out-of-range vote limit or budget: 411', async () => {
+    for (const extra of [{ maxSubmissions: 0 }, { maxSubmissions: 1001 }, { totalBudgetSol: 0.0009 }, { totalBudgetSol: 100.1 }]) {
+      const res = await http.post(`${API_URL}/users/task`, { ...validBody(), ...extra }, { headers: auth(userToken) });
+      expect(res.status).toBe(411);
+    }
+  });
 
   it('GET /users/tasks — returns only the caller\'s tasks, newest first', async () => {
     const other = await signupUser();

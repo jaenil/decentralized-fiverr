@@ -16,6 +16,8 @@ export interface CreateTaskPayload {
   title?: string;
   signature: string;
   options: { imageUrl: string }[];
+  maxSubmissions?: number;
+  totalBudgetSol?: number;
 }
 
 export interface CreateTaskResponse {

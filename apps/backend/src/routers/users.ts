@@ -99,20 +99,21 @@ router.post("/task", userMiddleware, async (req, res) => {
     if (!parsedData.success) {
         return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
     }
+    const amount = BigInt(Math.round(parsedData.data.totalBudgetSol * LAMPORTS_PER_SOL));
+    if (amount / BigInt(parsedData.data.maxSubmissions) === 0n) {
+        return res.status(411).json({ message: "budget too small for the number of votes" });
+    }
     //create a transction with two things firstly create the task and then create the options
     try {
         const task = await db.transaction(async (tx) => {
-            const maxSubmissions = parsedData.data.maxSubmissions ?? 100;
-            const totalBudget = parsedData.data.totalBudget
-                ? BigInt(Math.floor(parsedData.data.totalBudget * LAMPORTS_PER_SOL))
-                : BigInt(1 * LAMPORTS_PER_SOL);
-            const rewardPerVote = totalBudget / BigInt(maxSubmissions);
+            const { maxSubmissions } = parsedData.data;
+            const rewardPerVote = amount / BigInt(maxSubmissions);
 
             const newTask = await tx.orm.public.Task.create({
                 user_id: req.body.userId,
                 title: parsedData.data.title ?? "Select the most clickable thumbnail",
                 signature: parsedData.data.signature,
-                amount: totalBudget,
+                amount,
                 reward_per_vote: rewardPerVote,
                 max_submissions: maxSubmissions,
                 submission_count: 0,

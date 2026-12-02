@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTasks } from "@/hooks/useTasks";
 import ImageUploader from "@/components/ImageUploader";
+import { parseBudgetSol, parseMaxVotes } from "@/lib/task-input";
 
 export default function CreateTaskPage() {
   const router = useRouter();
@@ -12,12 +13,32 @@ export default function CreateTaskPage() {
   const [title, setTitle] = useState("");
   const [signature, setSignature] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [budget, setBudget] = useState("1");
+  const [votes, setVotes] = useState("100");
+  const [inputError, setInputError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const totalBudgetSol = parseBudgetSol(budget);
+    const maxSubmissions = parseMaxVotes(votes);
+    if (totalBudgetSol === null) {
+      setInputError("Enter a budget between 0.001 and 100 SOL.");
+      return;
+    }
+    if (maxSubmissions === null) {
+      setInputError("Enter a whole number of votes between 1 and 1000.");
+      return;
+    }
+    setInputError(null);
 
     try {
-      const taskId = await submitTask({ files, title, signature });
+      const taskId = await submitTask({
+        files,
+        title,
+        signature,
+        totalBudgetSol,
+        maxSubmissions,
+      });
       router.push(`/dashboard/task/${taskId}`);
     } catch {
       // error already set by hook
@@ -28,9 +49,9 @@ export default function CreateTaskPage() {
     <div className="max-w-2xl mx-auto flex flex-col gap-8">
       <h1 className="text-3xl font-bold">Create a Task</h1>
 
-      {error && (
+      {(inputError ?? error) && (
         <p role="alert" className="text-red-400">
-          {error}
+          {inputError ?? error}
         </p>
       )}
 
@@ -62,6 +83,33 @@ export default function CreateTaskPage() {
             onChange={(e) => setSignature(e.target.value)}
             required
           />
+        </div>
+
+        <div className="flex gap-4">
+          <div className="flex flex-1 flex-col gap-2">
+            <label htmlFor="task-budget" className="text-sm text-zinc-400">
+              Budget (SOL)
+            </label>
+            <input
+              className="rounded-lg bg-zinc-800 px-4 py-2 focus:outline-none"
+              id="task-budget"
+              inputMode="decimal"
+              value={budget}
+              onChange={(e) => setBudget(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-1 flex-col gap-2">
+            <label htmlFor="task-votes" className="text-sm text-zinc-400">
+              Number of votes
+            </label>
+            <input
+              className="rounded-lg bg-zinc-800 px-4 py-2 focus:outline-none"
+              id="task-votes"
+              inputMode="numeric"
+              value={votes}
+              onChange={(e) => setVotes(e.target.value)}
+            />
+          </div>
         </div>
 
         {/* Image options upload */}

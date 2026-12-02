@@ -317,4 +317,38 @@ describe('Workers API — End-to-End', () => {
     expect(resB.status).toBe(200);
     expect(resA.data.submissionId).not.toBe(resB.data.submissionId);
   });
+
+  it('POST /workers/submission — reward follows the task budget: 0.5 SOL over 10 votes credits 50,000,000', async () => {
+    const user = await signupUser();
+    const taskRes = await http.post(
+      `${API_URL}/users/task`,
+      {
+        title: 'Custom budget task',
+        signature: `budget_sig_${Date.now()}`,
+        totalBudgetSol: 0.5,
+        maxSubmissions: 10,
+        options: [
+          { imageUrl: 'https://example.com/budget-1.jpg' },
+          { imageUrl: 'https://example.com/budget-2.jpg' },
+        ],
+      },
+      { headers: { Authorization: `Bearer ${user.token}` } }
+    );
+    expect(taskRes.status).toBe(200);
+    const detailRes = await http.get(`${API_URL}/users/task`, {
+      params: { taskId: taskRes.data.id },
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+    const worker = await signupWorker();
+    const sub = await http.post(
+      `${API_URL}/workers/submission`,
+      { taskId: taskRes.data.id, optionId: detailRes.data.options[0].id },
+      { headers: { Authorization: `Bearer ${worker.token}` } }
+    );
+    expect(sub.status).toBe(200);
+    const balance = await http.get(`${API_URL}/workers/balance`, {
+      headers: { Authorization: `Bearer ${worker.token}` },
+    });
+    expect(balance.data.pendingAmount).toBe('50000000');
+  });
 });
