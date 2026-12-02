@@ -22,16 +22,16 @@ Each task carries a **Model** line. The tiers are:
 
 | Tier | Implementer | Reviewer | Tasks | Why |
 | --- | --- | --- | --- | --- |
-| Hard | `opus` | `fable` | 8, 9, 10, 12 | Concurrency, money movement and Solana transaction parsing. A subtle bug costs real value. |
+| Hard | `opus`, effort `high` | `opus` in a fresh session, effort `high` | 8, 9, 10, 12 | Concurrency, money movement and Solana transaction parsing. A subtle bug costs real value. |
 | Standard, may escalate | `sonnet`, then `opus` after two failed attempts | `opus` | 3, 13 | Moderate risk: wallet signing flow, and paying from the wallet with safe resume. |
 | Standard | `sonnet` | `opus` | 1, 4, 5, 6, 7, 11, 14, 15A, 16, 17 | Well-specified endpoints and UI with the tests written out below. |
 | Mechanical | `haiku` | `sonnet` | 2, 15 | Script and CI edits with nothing to design. |
 
 Rules that go with the tiers:
 
-- The reviewer is always one tier above the implementer and always a fresh session. Same-family models share blind spots, so the reviewer is backed by two checks that do not depend on any model: the scope check and the full test suite (both below).
-- If `fable` is not available on your plan, use `opus` in a fresh session as the reviewer for the Hard tier.
-- `opus` and `fable` use up a Pro allowance much faster than `sonnet`. Run the Hard tasks one at a time and expect to wait for the usage window to reset between them.
+- The reviewer is always a fresh session, one tier above the implementer where a higher tier exists (for the Hard tier, which already uses the strongest model available on a Pro plan, it is a fresh `opus` session at the same `high` effort, given an adversarial brief: find the sequence of events that breaks each Review Focus item). Same-family models share blind spots, so the reviewer is backed by two checks that do not depend on any model: the scope check and the full test suite (both below).
+- `fable` is not available on this Pro plan; no task uses it. Because the Hard tier loses a second model family, each Hard task must also carry a test that provokes the failure it guards against (a race, a timeout, a crash between steps), shown red before the fix, so the guarantee does not rest on review alone.
+- `opus` uses up a Pro allowance much faster than `sonnet`, and `high` effort more so. Run the Hard tasks one at a time and expect to wait for the usage window to reset between them. Run the Hard tasks one at a time and expect to wait for the usage window to reset between them.
 - Escalation: if an implementer fails its own tests twice, stop it, throw away **its worktree only** (`git worktree remove --force ../df-task-NN && git branch -D task-NN`), and dispatch the task again one tier up in a new worktree. Never run `git clean` or `git checkout .` in the main checkout: they delete untracked work that belongs to nobody's task.
 
 ### Before the first task
@@ -57,7 +57,7 @@ scope check and the full suite named in the plan, show me the results, and
 wait for my go-ahead before starting the next task.
 ```
 
-The orchestrating session only reads the plan, dispatches, and reports, so `sonnet` is enough for it. It passes the model to each subagent through the Agent tool's `model` parameter (`haiku`, `sonnet`, `opus` or `fable`).
+The orchestrating session only reads the plan, dispatches, and reports, so `sonnet` is enough for it. It passes the model to each subagent through the Agent tool's `model` parameter (`haiku`, `sonnet` or `opus`) and its `effort` parameter where a task asks for one.
 
 ### Option B: dispatch by hand
 
@@ -645,7 +645,7 @@ it('GET /workers/nextTask — serves tasks oldest first and ends with 404', asyn
 
 ### Task 8: Row locks for votes — task capacity, atomic credit, 409 on duplicate
 
-**Model:** implementer `opus` · reviewer `fable` (fresh `opus` if `fable` is unavailable)
+**Model:** implementer `opus` (effort `high`) · reviewer fresh `opus` (effort `high`)
 
 **Files:**
 - Create: `apps/backend/src/services/locks.ts`
@@ -734,7 +734,7 @@ Expected: FAIL. The first test reports `"10000000"`, the second reports `[200, 2
 
 ### Task 9: Payout contract changes and the `Payer` driver
 
-**Model:** implementer `opus` · reviewer `fable` (fresh `opus` if `fable` is unavailable)
+**Model:** implementer `opus` (effort `high`) · reviewer fresh `opus` (effort `high`)
 
 **Files:**
 - Modify: `apps/backend/src/prisma/contract.prisma`
@@ -890,7 +890,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, �
 
 ### Task 10: Payout state machine with reconciliation
 
-**Model:** implementer `opus` · reviewer `fable` (fresh `opus` if `fable` is unavailable)
+**Model:** implementer `opus` (effort `high`) · reviewer fresh `opus` (effort `high`)
 
 **Files:**
 - Create: `apps/backend/src/services/payouts.ts`
@@ -1078,7 +1078,7 @@ Update old expectations: `workers.test.ts` payout happy path expects `status: "D
 
 ### Task 12: Funding verification, idempotent task creation and the ledger guard
 
-**Model:** implementer `opus` · reviewer `fable` (fresh `opus` if `fable` is unavailable)
+**Model:** implementer `opus` (effort `high`) · reviewer fresh `opus` (effort `high`)
 
 **Files:**
 - Modify: `apps/backend/src/prisma/contract.prisma` (`Task.signature String @unique`, `Task.funding_mode PaymentsMode @default(SIMULATED)`), emit
