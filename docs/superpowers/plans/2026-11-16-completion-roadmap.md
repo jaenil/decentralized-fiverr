@@ -156,6 +156,7 @@ Found by reading the code and docs on 2026-11-16. "Security" items are intention
 - Shared wire types live in `packages/types/src/index.ts` (`@repo/types`). Shared constants live in `packages/config/src/index.ts` (`@repo/config`).
 - Frontend component tests mock `@/lib/api` with `vi.mock`; browser tests stub `/v1/**` routes in `apps/tests/frontend/*/e2e/*.spec.ts` and the wallet via `installWallet` in `apps/tests/frontend/shared/browser.ts`. When a wire shape changes, update those stubs in the same task.
 - Commit after every task with the message given. Do not commit `.env` files.
+- **Devnet checks (Tasks 9, 12, 17).** Simulated tests prove the logic; only devnet proves the chain behaves as the drivers assume, so each chain-facing driver gets a devnet check script in the task that builds it. The scripts are **opt-in and never part of `npm run gate`** (devnet rate-limits and goes down; a flaky gate is worse than none). Each refuses to run unless `SOLANA_RPC_URL` contains `devnet`, reads keys only from the untracked `apps/backend/.env`, and is **run by the user, not an agent** (no agent holds or is given a key). The implementer builds the script and proves it refuses a non-devnet URL; the controller then asks the user to run it and records PASS/FAIL in the ledger. A FAIL blocks the next payment task. One-time setup (see Task 17 § Wallet roles): a throwaway treasury key and a throwaway funded "customer" key, both outside the repo, both airdropped on devnet; scripts need `tsx`, so run them from a real `npm install` checkout.
 - Security hardening is out of scope (see § *Deferred security work*).
 
 ## Review Focus
@@ -739,6 +740,8 @@ Expected: FAIL. The first test reports `"10000000"`, the second reports `[200, 2
 - Modify: `apps/backend/src/prisma/contract.prisma`
 - Regenerate: `apps/backend/src/prisma/contract.json`, `contract.d.ts` (`npm run contract:emit -w backend`)
 - Create: `apps/backend/src/solana/payer.ts`
+- Create: `apps/backend/scripts/devnet-payer-check.ts`; Modify: `apps/backend/package.json` (`"devnet:payer": "tsx scripts/devnet-payer-check.ts"`)
+- Modify: `apps/backend/.env.example` (commented, empty `DEVNET_CHECK_RECIPIENT=` and `DEVNET_CUSTOMER_SECRET_KEY=` entries with a one-line note: devnet check scripts only; never a mainnet key)
 - Test: `apps/tests/backend/payer.test.ts` (unit test, no HTTP, no network)
 
 **Interfaces:**
@@ -877,7 +880,13 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, �
 
 - [ ] **Step 4: Run the gate** — `npm run gate`. Expected: PASS (the payout route is unchanged in this task).
 
-- [ ] **Step 5: Commit** — `git commit -m "feat(payouts): payout ledger columns and a Payer driver that separates failed from unknown"`
+- [ ] **Step 5: Devnet payer check (script by the implementer, run by the user).** `devnet-payer-check.ts` builds `SolanaPayer` from `.env` and prints PASS/FAIL for four checks, exiting non-zero on any FAIL; it refuses to run unless `SOLANA_RPC_URL` contains `devnet`:
+  1. Treasury balance is at least 0.05 SOL.
+  2. `prepare` + `submit` sends 1000 lamports to `DEVNET_CHECK_RECIPIENT` (default: the customer Phantom address in Task 17) with outcome `confirmed`, and `check` on the same signature also reports `confirmed`.
+  3. `check` on a freshly generated, never-broadcast signature with `lastValidBlockHeight: 0n` reports `failed` with `"Blockhash expired before the transaction landed"`.
+  4. `prepare` for more lamports than the treasury holds throws `"Treasury balance too low"` and broadcasts nothing (the balance is unchanged afterwards).
+  A unit test in `payer.test.ts` asserts the script's guard function rejects a non-devnet URL (no network). The user then runs `npm run devnet:payer -w backend`; **Task 10 does not start until the ledger records PASS**.
+- [ ] **Step 6: Commit** — `git commit -m "feat(payouts): payout ledger columns and a Payer driver that separates failed from unknown"` (the script and `package.json` entry are in this commit; the devnet run happens after it).
 
 ### Task 10: Payout state machine with reconciliation
 
@@ -1075,6 +1084,7 @@ Update old expectations: `workers.test.ts` payout happy path expects `status: "D
 - Modify: `apps/backend/src/prisma/contract.prisma` (`Task.signature String @unique`, `Task.funding_mode PaymentsMode @default(SIMULATED)`), emit
 - Create: `apps/backend/src/solana/funding.ts`
 - Create: `apps/backend/src/services/ledger.ts`
+- Create: `apps/backend/scripts/devnet-funding-check.ts`; Modify: `apps/backend/package.json` (`"devnet:funding": "tsx scripts/devnet-funding-check.ts"`)
 - Modify: `apps/backend/src/routers/users.ts` (`POST /task`; the router becomes `createUserRouter(deps)`)
 - Modify: `apps/backend/src/app.ts` (`AppDeps` gains `fundingVerifier: FundingVerifier`; add `GET /v1/config`), `apps/backend/src/index.ts` (call the ledger guard before `listen`)
 - Modify: `packages/types/src/index.ts` (`CreateTaskResponse`, `AppConfigResponse`)
@@ -1176,7 +1186,14 @@ it("GET /config reports the payments mode", async () => {
 - [ ] **Step 2: Run to verify failure** — Expected: module missing; retry returns a second id; `/config` is 404.
 - [ ] **Step 3: Implement** the contract change, verifier, guard, route rules and config route.
 - [ ] **Step 4: Run the gate** — `npm run gate`. Expected: PASS.
-- [ ] **Step 5: Commit** — `git commit -m "feat(funding): verified, idempotent task creation and a ledger mode guard"`
+- [ ] **Step 5: Devnet funding check (script by the implementer, run by the user).** `devnet-funding-check.ts` uses `SolanaPayer` (treasury) and a throwaway customer key `DEVNET_CUSTOMER_SECRET_KEY` from `.env` (funded with at least 0.02 SOL), refuses non-devnet URLs, and prints PASS/FAIL for five checks against `SolanaFundingVerifier(SOLANA_RPC_URL, treasury)`:
+  1. The customer key sends 0.001 SOL to the treasury; `verify` with that signature, the customer address and `expectedLamports` 1_000_000n returns `ok` with at least 1_000_000n lamports.
+  2. The same signature with `expectedLamports` 2_000_000n returns `"Transfer amount below task budget"`.
+  3. The same signature with a different `payerAddress` returns `"No transfer to the treasury from this address"`.
+  4. A treasury payout signature (treasury → customer, 1000 lamports, via `SolanaPayer`) fails `verify` with `"No transfer to the treasury from this address"` (a payout is not a deposit).
+  5. A well-formed signature that was never broadcast returns `"Transaction not found"`.
+  The user then runs `npm run devnet:funding -w backend`; **Task 13 does not start until the ledger records PASS**. The guard function (non-devnet URL refused) is unit-tested offline as in Task 9.
+- [ ] **Step 6: Commit** — `git commit -m "feat(funding): verified, idempotent task creation and a ledger mode guard"` (script and `package.json` entry included).
 
 ### Task 13: Customer pays from the wallet, with recovery if creation fails
 
@@ -1392,7 +1409,7 @@ Frontends: with `NEXT_PUBLIC_IMAGE_HOSTS="cdn.example.test"` set before import (
 **Model:** implementer `sonnet` · reviewer `opus`
 
 **Files:**
-- Create: `apps/backend/scripts/devnet-check.ts`
+- Create: `apps/backend/scripts/devnet-check.ts` (runs the Task 9 and Task 12 checks in one go, then the API-level checks below)
 - Modify: `apps/backend/package.json` (`"devnet:check": "tsx scripts/devnet-check.ts"`)
 - Modify: `README.md` (record the run under the Devnet walkthrough)
 
@@ -1408,12 +1425,8 @@ Wallet roles. An agent can never sign with the Phantom wallet; it has no private
 - **Worker:** any wallet that signs in on the worker app. Payouts go to its address.
 - Use a **new, empty database** for this task. The ledger guard (Task 12) refuses solana mode on a database with simulated records.
 
-- [ ] **Step 1: Write the check script** running four checks against `SOLANA_RPC_URL`:
-  1. The treasury balance is at least 0.05 SOL.
-  2. `SolanaPayer` `prepare` + `submit` sends 1000 lamports to the customer address with outcome `confirmed`, and `check` on the same signature also reports `confirmed`.
-  3. `SolanaFundingVerifier.verify` rejects that signature when asked whether the *customer* paid the treasury, with reason `"No transfer to the treasury from this address"` (it was a payout, not a deposit).
-  4. `check` on a freshly generated, never-broadcast signature with `lastValidBlockHeight: 0n` reports `failed` with reason `"Blockhash expired before the transaction landed"`.
-- [ ] **Step 2: Run it** with `PAYMENTS_MODE=solana npm run devnet:check -w backend`. Expected: four PASS lines.
+- [ ] **Step 1: Write the check script.** Reuse, do not copy, the check functions exported by `devnet-payer-check.ts` (Task 9) and `devnet-funding-check.ts` (Task 12) so one definition of each check exists. `devnet-check.ts` runs both sets (nine checks), then one API-level check: start `createApp` with the real `SolanaPayer` and `SolanaFundingVerifier`, create a task funded by the customer key's real deposit (`POST /v1/users/task` → `200`), repeat the same request (`200` with `alreadyCreated: true`, no second row), then have a second customer submit the same signature (`409`). Prints PASS or FAIL per check, exits non-zero on any FAIL, and refuses unless `SOLANA_RPC_URL` contains `devnet`.
+- [ ] **Step 2: Run it** with `PAYMENTS_MODE=solana npm run devnet:check -w backend`. Expected: every check PASS. (This repeats Tasks 9 and 12 on the finished code, so a later change cannot have broken them.)
 - [ ] **Step 3: Manual browser run (you, not an agent).** Start all three apps with `PAYMENTS_MODE=solana`. Create a task as the Phantom customer with a 0.05 SOL budget and approve the prompt, vote as a worker, request a payout, and confirm both signatures on Solana Explorer (devnet). This is the only check of a real customer deposit being verified.
 - [ ] **Step 4: Commit.** Add the files by name so no key file can be swept in:
 
