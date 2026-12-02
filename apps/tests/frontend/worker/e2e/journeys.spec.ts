@@ -1,4 +1,10 @@
-import { test, expect, API } from "../../shared/browser";
+import {
+  test,
+  expect,
+  API,
+  installWallet,
+  connectWallet,
+} from "../../shared/browser";
 const task = {
   id: 7,
   title: "Choose a thumbnail",
@@ -14,7 +20,7 @@ const task = {
     { id: 12, task_id: 7, image_url: "https://example.com/thumb1.jpg" },
   ],
 };
-test("address login, vote, balance and payout initiation", async ({
+test("wallet login, vote, balance and payout initiation", async ({
   page,
   network,
 }) => {
@@ -27,8 +33,15 @@ test("address login, vote, balance and payout initiation", async ({
     const request = route.request(),
       path = new URL(request.url()).pathname;
     if (!request.url().startsWith(API)) return false;
+    if (path === "/v1/workers/nonce") {
+      await route.fulfill({ json: { nonce: "e2e-nonce" } });
+      return true;
+    }
     if (path === "/v1/workers/signup") {
-      expect(request.postDataJSON()).toEqual({ walletId: "worker-A" });
+      const body = request.postDataJSON();
+      expect(body.address).toBeTruthy();
+      expect(body.nonce).toBe("e2e-nonce");
+      expect(body.signature).toBeTruthy();
       await route.fulfill({ json: { token: "test-worker-token" } });
       return true;
     }
@@ -72,9 +85,10 @@ test("address login, vote, balance and payout initiation", async ({
     }
     return false;
   });
+  await installWallet(page);
   await page.goto("/login");
-  await page.getByLabel("Wallet Address").fill("worker-A");
-  await page.getByRole("button", { name: "Sign In & Start Earning" }).click();
+  await connectWallet(page);
+  await page.getByRole("button", { name: "Sign In with Wallet" }).click();
   await expect(page).toHaveURL(/\/task$/);
   await expect(
     page.getByRole("button", { name: "Withdraw SOL" }),
@@ -151,7 +165,15 @@ test("a second tab login synchronizes without deleting the session", async ({
 }) => {
   network.handle(async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/workers/nonce") {
+      await route.fulfill({ json: { nonce: "e2e-nonce" } });
+      return true;
+    }
     if (path === "/v1/workers/signup") {
+      const body = route.request().postDataJSON();
+      expect(body.address).toBeTruthy();
+      expect(body.nonce).toBe("e2e-nonce");
+      expect(body.signature).toBeTruthy();
       await route.fulfill({ json: { token: "two-tab-worker" } });
       return true;
     }
@@ -168,11 +190,13 @@ test("a second tab login synchronizes without deleting the session", async ({
     }
     return false;
   });
+  await installWallet(page);
   await page.goto("/login");
   const second = await context.newPage();
+  await installWallet(second);
   await second.goto("/login");
-  await second.getByLabel("Wallet Address").fill("worker-A");
-  await second.getByRole("button", { name: "Sign In & Start Earning" }).click();
+  await connectWallet(second);
+  await second.getByRole("button", { name: "Sign In with Wallet" }).click();
   await expect(second).toHaveURL(/\/task$/);
   await expect(page).toHaveURL(/\/task$/);
   expect(await page.evaluate(() => localStorage.getItem("dw_token"))).toBe(

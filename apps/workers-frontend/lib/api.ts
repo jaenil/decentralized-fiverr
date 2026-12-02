@@ -32,19 +32,14 @@ export async function getWorkerNonce(): Promise<string> {
 }
 
 /** POST /v1/workers/signup */
-export async function workerSignup(
-  walletId: string,
-  nonce?: string,
-  signature?: string,
-): Promise<WorkerSignupResponse> {
+export async function workerSignup(payload: {
+  address: string;
+  nonce: string;
+  signature: string;
+}): Promise<WorkerSignupResponse> {
   const { data } = await apiClient.post<WorkerSignupResponse>(
     "/v1/workers/signup",
-    {
-      walletId,
-      address: walletId,
-      nonce,
-      signature,
-    },
+    payload,
   );
   return data;
 }
