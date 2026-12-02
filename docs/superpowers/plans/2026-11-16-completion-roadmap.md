@@ -24,7 +24,7 @@ Each task carries a **Model** line. The tiers are:
 | --- | --- | --- | --- | --- |
 | Hard | `opus` | `fable` | 8, 9, 10, 12 | Concurrency, money movement and Solana transaction parsing. A subtle bug costs real value. |
 | Standard, may escalate | `sonnet`, then `opus` after two failed attempts | `opus` | 3, 13 | Moderate risk: wallet signing flow, and paying from the wallet with safe resume. |
-| Standard | `sonnet` | `opus` | 1, 4, 5, 6, 7, 11, 14, 16, 17 | Well-specified endpoints and UI with the tests written out below. |
+| Standard | `sonnet` | `opus` | 1, 4, 5, 6, 7, 11, 14, 15A, 16, 17 | Well-specified endpoints and UI with the tests written out below. |
 | Mechanical | `haiku` | `sonnet` | 2, 15 | Script and CI edits with nothing to design. |
 
 Rules that go with the tiers:
@@ -1343,6 +1343,30 @@ Frontends: with `NEXT_PUBLIC_IMAGE_HOSTS="cdn.example.test"` set before import (
 - [ ] **Step 2: Verify** — push a branch and open a PR; expected both jobs green. If the runner lacks PostgreSQL, add the apt step and re-push.
 - [ ] **Step 3: Commit** — `git commit -m "ci: run isolated backend tests"`
 
+### Task 15A: OpenAPI spec and Swagger UI for every backend endpoint
+
+**Model:** implementer `sonnet` · reviewer `opus`
+
+**Why here:** every endpoint and wire shape exists by now (Tasks 4–14), so the spec is written once against the final API. A drift test makes sure it cannot go stale afterwards.
+
+**Files:**
+- Create: `apps/backend/src/openapi.ts` (registry + `buildOpenApiDocument()`), `apps/tests/backend/openapi.test.ts`
+- Modify: `apps/backend/src/app.ts` (mount `GET /openapi.json` and `GET /docs`), `apps/backend/package.json` (+ `@asteasolutions/zod-to-openapi` at the release that supports Zod 3, + `swagger-ui-express` and `@types/swagger-ui-express`), `apps/backend/.env.example` (`API_DOCS=true`), `package-lock.json`
+
+**Interfaces:**
+- Produces: `GET /openapi.json` (OpenAPI 3.1 document) and `GET /docs` (Swagger UI). Both are served only when `API_DOCS` is not `false`, and default to on outside `NODE_ENV=production`.
+- Consumes: the existing Zod request/response schemas (reuse them with `.openapi()` metadata; do not re-declare shapes by hand), `@repo/types` wire types, and the status-code rules in Global Constraints (411 validation, 409 conflict, 402 unverified payment, 400 nothing to do, 202 payout pending).
+
+- [ ] **Step 1: Write the failing tests** in `openapi.test.ts`:
+  1. `GET /openapi.json` returns 200 with `openapi` starting `3.`.
+  2. **Drift guard:** walk the Express router stack (`app.router`, recursing into mounted routers with their mount path) and collect every `METHOD /path`; assert each one except `/docs`, `/openapi.json` is a path+method in the document, and that every documented operation maps to a real route. Adding a route without documenting it must fail this test.
+  3. Every operation lists its success status and each error status from its Task, and declares the bearer security scheme for the user and worker portals (two schemes, one per secret).
+  4. `GET /docs` returns 200 HTML; with `API_DOCS=false` both routes return 404.
+- [ ] **Step 2: Run, expect FAIL** (`npm run test:backend:isolated -w tests`).
+- [ ] **Step 3: Implement** the registry, the two routes, and the env switch. Group operations by tag (`health`, `users`, `workers`, `payouts`, `config`, `uploads`). Money amounts are documented as decimal strings of lamports.
+- [ ] **Step 4: Run the gate.** Expected PASS. Start the backend and open `/docs` once to confirm every endpoint renders (the implementer reports what was seen; no screenshot is required).
+- [ ] **Step 5: Commit** — `git commit -m "feat(backend): serve OpenAPI document and Swagger UI"`
+
 ### Task 16: Rewrite the docs to match the code
 
 **Model:** implementer `sonnet` · reviewer `opus`
@@ -1353,7 +1377,7 @@ Frontends: with `NEXT_PUBLIC_IMAGE_HOSTS="cdn.example.test"` set before import (
 **Interfaces:** none (prose only). Required content:
 
 - `README.md`: replace the "Payments are unfinished" paragraph with an honest status line: *payments work end to end in simulated mode and on devnet; this is not ready for mainnet.* Replace the "Remaining backend work" list with a **Still unfinished** section: uncertain payouts are settled only when the worker asks again or an operator runs `npm run payouts:reconcile -w backend` (no background job); overpaid budgets and division remainders stay in the treasury and are not refundable; the treasury key is a plain env variable; plus the deferred security list. Add a **Modes** table for `PAYMENTS_MODE` (what each value needs, and that each mode needs its own database). Add the **database reset** command from Global Constraints. Add a **Treasury** paragraph: one wallet receives budgets and sends payouts, keep at least 0.01 SOL for fees, payouts fail cleanly with "Treasury balance too low" when it runs dry; update the layout table (no `apps/docs`); update the manual walkthrough: worker signs in with Phantom; task creation in `simulated` mode accepts any unique text such as `manual-test-001`, and each value funds one task; payouts complete immediately in `simulated` mode and show a `simulated-…` signature; a **Devnet walkthrough** for `solana` mode (create the treasury key outside the repo, seed it with `solana airdrop`, set env, use a fresh database, pay from Phantom on devnet).
-- `apps/backend/README.md`: full env table; endpoint table with status codes from this plan (`GET /health`, `GET /v1/users/tasks`, `GET /v1/workers/payouts`, 409/402/400 cases); the database reset policy; `NEXT_PUBLIC_IMAGE_HOSTS`; remove "tsx missing" and "worker signup accepts walletId" sentences.
+- `apps/backend/README.md`: full env table; endpoint table with status codes from this plan (point to `/docs` and `/openapi.json` as the source of truth; document `API_DOCS`) (`GET /health`, `GET /v1/users/tasks`, `GET /v1/workers/payouts`, 409/402/400 cases); the database reset policy; `NEXT_PUBLIC_IMAGE_HOSTS`; remove "tsx missing" and "worker signup accepts walletId" sentences.
 - `apps/tests/README.md`: list the new test files; describe the `x-simulate-payout` header and its three values (simulated mode only) and the row-lock helpers used by `concurrency.test.ts`; remove the paragraph about `it.todo` characterizations that no longer exist.
 - Frontend READMEs: wallet login for workers; the payments mode comes from the backend's `/v1/config`; the pay-and-resume flow for customers; `NEXT_PUBLIC_IMAGE_HOSTS`.
 - Add § *Deferred security work* (copy from this plan) to `README.md` so the next iteration has a list.
