@@ -57,7 +57,7 @@ test("wallet login, vote, balance and payout initiation", async ({
     }
     if (path === "/v1/workers/balance") {
       await route.fulfill({
-        json: { pendingAmount: pending, lockedAmount: locked },
+        json: { pendingAmount: pending, lockedAmount: locked, paidAmount: "0" },
       });
       return true;
     }
@@ -75,8 +75,11 @@ test("wallet login, vote, balance and payout initiation", async ({
       pending = "0";
       locked = "10000000";
       await route.fulfill({
+        status: 202,
         json: {
-          message: "Payout initiated",
+          id: 1,
+          status: "PROCESSING",
+          failureReason: null,
           amount: locked,
           signature: "test-reference",
         },
@@ -136,7 +139,7 @@ test("recovers from task request failure then shows an empty queue", async ({
   network.handle(async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/v1/workers/balance") {
-      await route.fulfill({ json: { pendingAmount: "0", lockedAmount: "0" } });
+      await route.fulfill({ json: { pendingAmount: "0", lockedAmount: "0", paidAmount: "0" } });
       return true;
     }
     if (path === "/v1/workers/nextTask") {
@@ -178,7 +181,7 @@ test("a second tab login synchronizes without deleting the session", async ({
       return true;
     }
     if (path === "/v1/workers/balance") {
-      await route.fulfill({ json: { pendingAmount: "0", lockedAmount: "0" } });
+      await route.fulfill({ json: { pendingAmount: "0", lockedAmount: "0", paidAmount: "0" } });
       return true;
     }
     if (path === "/v1/workers/nextTask") {

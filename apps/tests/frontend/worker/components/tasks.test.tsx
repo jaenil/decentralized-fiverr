@@ -31,9 +31,11 @@ const task = {
 beforeEach(() => {
   api.getNextTask.mockResolvedValue({ task });
   api.submitOption.mockResolvedValue({ submissionId: 42, nextTask: null });
-  api.getBalance.mockResolvedValue({ pendingAmount: "0", lockedAmount: "0" });
+  api.getBalance.mockResolvedValue({ pendingAmount: "0", lockedAmount: "0", paidAmount: "0" });
   api.requestPayout.mockResolvedValue({
-    message: "Payout initiated",
+    id: 1,
+    status: "PROCESSING",
+    failureReason: null,
     amount: "10000000",
     signature: "test-sig",
   });
@@ -48,6 +50,7 @@ it("refreshes earned balance after one successful vote", async () => {
   api.getBalance.mockResolvedValue({
     pendingAmount: "10000000",
     lockedAmount: "0",
+    paidAmount: "0",
   });
   fireEvent.click(
     screen.getByRole("button", { name: /Option 11|Select option 11/ }),
@@ -84,6 +87,7 @@ it("prevents simultaneous payout calls", async () => {
   api.getBalance.mockResolvedValue({
     pendingAmount: "10000000",
     lockedAmount: "0",
+    paidAmount: "0",
   });
   await act(async () => result.current.fetchBalance());
   api.requestPayout.mockReturnValue(new Promise(() => {}));
@@ -101,10 +105,10 @@ it("does not request a payout with zero balance", async () => {
   expect(api.requestPayout).not.toHaveBeenCalled();
 });
 it("queues a new balance refresh and ignores the old response", async () => {
-  let finish!: (v: { pendingAmount: string; lockedAmount: string }) => void;
+  let finish!: (v: { pendingAmount: string; lockedAmount: string; paidAmount: string }) => void;
   api.getBalance
     .mockReturnValueOnce(new Promise((r) => (finish = r)))
-    .mockResolvedValueOnce({ pendingAmount: "10000000", lockedAmount: "0" });
+    .mockResolvedValueOnce({ pendingAmount: "10000000", lockedAmount: "0", paidAmount: "0" });
   const { result } = renderHook(() => useBalance(), {
     wrapper: BalanceProvider,
   });
@@ -114,7 +118,7 @@ it("queues a new balance refresh and ignores the old response", async () => {
     second = result.current.fetchBalance();
   });
   await act(async () => {
-    finish({ pendingAmount: "0", lockedAmount: "0" });
+    finish({ pendingAmount: "0", lockedAmount: "0", paidAmount: "0" });
     await Promise.all([first, second]);
   });
   expect(result.current.pendingSol).toBe("0.0100");
@@ -150,6 +154,7 @@ it("does not offer another withdrawal when the post-payout balance is unknown", 
   api.getBalance.mockResolvedValue({
     pendingAmount: "10000000",
     lockedAmount: "0",
+    paidAmount: "0",
   });
   render(
     <BalanceProvider>
@@ -182,6 +187,7 @@ it("allows retry after failed payout and reports initiation, not completion", as
   api.getBalance.mockResolvedValue({
     pendingAmount: "10000000",
     lockedAmount: "0",
+    paidAmount: "0",
   });
   api.requestPayout.mockRejectedValueOnce(new Error("offline"));
   render(

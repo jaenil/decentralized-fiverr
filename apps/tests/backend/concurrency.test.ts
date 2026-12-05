@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { signupUser, signupWorker } from "./helpers/auth";
 import { holdRowLock, waitForBlockedQueries, workerIdByAddress } from "./helpers/locks";
+import { balance, history, payout, workerWithOneVote } from "./helpers/payouts";
 import { API_URL, headers, http, task } from "./helpers/tasks";
 
 // Each test holds a row lock from its own connection, fires requests, waits until every one of them
@@ -66,5 +67,39 @@ describe.skipIf(process.env.DF_ISOLATED_TEST !== "1")("Vote row locks", () => {
     expect((await waiting!).status).toBe(200);
     const balance = await http.get(`${API_URL}/workers/balance`, { headers: headers(worker.token) });
     expect(balance.data.pendingAmount).toBe("20000000");
+  });
+
+  it("pays the balance once when two withdrawals race", async () => {
+    const { worker } = await workerWithOneVote();
+    const lock = await holdRowLock("Worker", await workerIdByAddress(worker.walletId));
+    const requests = [payout(worker.token), payout(worker.token)];
+    try {
+      await waitForBlockedQueries(2);
+    } finally {
+      await lock.release();
+    }
+    const results = await Promise.all(requests);
+    expect(results.filter((r) => r.status === 200 && r.data.status === "DONE")).toHaveLength(1);
+    expect([400, 409]).toContain(results.find((r) => r.data.status !== "DONE")!.status);
+    expect(await balance(worker.token)).toEqual({ pendingAmount: "0", lockedAmount: "0", paidAmount: "10000000" });
+    expect(await history(worker.token)).toHaveLength(1);
+  });
+
+  it("preserves all earnings when a vote races a payout", async () => {
+    const { worker, user } = await workerWithOneVote();
+    const second = await task(user.token);
+    const lock = await holdRowLock("Worker", await workerIdByAddress(worker.walletId));
+    const vote = http.post(`${API_URL}/workers/submission`, second, { headers: headers(worker.token) });
+    const withdrawal = payout(worker.token);
+    try {
+      await waitForBlockedQueries(2);
+    } finally {
+      await lock.release();
+    }
+    expect((await vote).status).toBe(200);
+    expect((await withdrawal).data.status).toBe("DONE");
+    const b = await balance(worker.token);
+    expect(BigInt(b.pendingAmount) + BigInt(b.lockedAmount) + BigInt(b.paidAmount)).toBe(20000000n);
+    expect(b.lockedAmount).toBe("0");
   });
 });

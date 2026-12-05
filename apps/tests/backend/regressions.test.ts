@@ -72,6 +72,7 @@ describe("Database regression coverage", () => {
     expect(balance.data).toEqual({
       pendingAmount: "10000000",
       lockedAmount: "0",
+      paidAmount: "0",
     });
     const detail = await http.get(`${API_URL}/users/task`, {
       params: { taskId: input.taskId },
@@ -102,52 +103,10 @@ describe("Known unfinished behavior — current contract", () => {
     expect(second.taskId).not.toBe(first.taskId);
   });
 
-  it("currently leaves payouts locked with a placeholder signature, including a repeated zero payout", async () => {
-    const user = await signupUser();
-    const worker = await signupWorker();
-    const input = await task(user.token);
-    const vote = await http.post(`${API_URL}/workers/submission`, input, {
-      headers: headers(worker.token),
-    });
-    expect(vote.status).toBe(200);
-    const payout = await http.post(
-      `${API_URL}/workers/payout`,
-      {},
-      { headers: headers(worker.token) },
-    );
-    expect(payout.status).toBe(200);
-    expect(payout.data).toEqual({
-      message: "Payout initiated",
-      amount: "10000000",
-      signature: "abkdkdkd",
-    });
-    const repeated = await http.post(
-      `${API_URL}/workers/payout`,
-      {},
-      { headers: headers(worker.token) },
-    );
-    expect(repeated.status).toBe(200);
-    expect(repeated.data.amount).toBe("0");
-    const balance = await http.get(`${API_URL}/workers/balance`, {
-      headers: headers(worker.token),
-    });
-    expect(balance.status).toBe(200);
-    expect(balance.data).toEqual({
-      pendingAmount: "0",
-      lockedAmount: "10000000",
-    });
-  });
-
   it.todo(
     "Reject expired, consumed, or never-issued login challenges once nonce storage exists",
   );
   it.todo(
     "Verify payment sender, recipient, amount, confirmation and transaction reuse once RPC verification exists",
-  );
-  it.todo(
-    "Confirm a payout and clear locked funds once transfer/confirmation exists",
-  );
-  it.todo(
-    "Recover failed/unknown transfers and retries without paying twice once payout recovery exists",
   );
 });

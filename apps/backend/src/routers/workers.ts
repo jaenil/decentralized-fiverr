@@ -5,7 +5,8 @@ import { createSubmissionInput } from "../types";
 import { workerMiddleware } from "../middleware/workerMiddleware";
 import { getNextTask } from "../services/nextTask";
 import { lockTask, lockWorker } from "../services/locks";
-import { LAMPORTS_PER_SOL } from "../config";
+import type { AppDeps } from "../app";
+import { listPayouts, PayoutError, requestPayout } from "../services/payouts";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 import { PublicKey } from "@solana/web3.js";
@@ -168,58 +169,33 @@ router.get("/balance", workerMiddleware, async (req, res) => {
     res.status(200).json({
         pendingAmount: worker.pending_amount,
         lockedAmount: worker.locked_amount,
+        paidAmount: worker.paid_amount,
     })
 })
-//post(payout)
-router.post("/payout", workerMiddleware, async (req, res) => {
-    //steps
-    //inside a transaction first reduce pending_amount and increase locked amount ,create payout and set status to pending 
-    //then send the actual transaction through the solana blockchain
-    //update status to completed if transaction successful else failed 
-    //signature must
-    const workerId = req.body.workerId;
-    //TODO: hardcoded txn id here for now need to dynamically add it later 
-    const txn_id = "abkdkdkd";
-    try {
-        const payout = await db.transaction(async (tx) => {
-            const worker = await tx.orm.public.Worker.where({ id: workerId }).first();
-            if (!worker) {
-                throw new Error("Worker not found");
-            }
-            const address = worker.address;
-            const pending_amount = worker.pending_amount;
-            const locked_amount = worker.locked_amount;
-            
-            await tx.orm.public.Worker
-                .where({ id: workerId })
-                .update({ pending_amount: BigInt(0), locked_amount: locked_amount + pending_amount });     
-            const createdPayout = await tx.orm.public.Payouts.create({
-                worker_id: workerId,
-                amount: pending_amount,
-                status: "PENDING",
-                signature: txn_id
-            });  
-            //TODO: implement the actual solana transaction logic here 
-            return createdPayout;
-        });
 
-        return res.status(200).json({
-            message: "Payout initiated",
-            amount: payout.amount.toString(),
-            signature: txn_id
-        });
-    } catch (e: any) {
-        console.log(e);
-        if (e?.message === "Worker not found") {
-            return res.status(404).json({ message: "Did not find requested worker" });
+router.get("/payouts", workerMiddleware, async (req, res) => {
+    res.json({ payouts: await listPayouts(req.body.workerId) });
+});
+
+export function createWorkerRouter(deps: AppDeps) {
+    const workerRouter = Router();
+    workerRouter.use(router);
+    workerRouter.post("/payout", workerMiddleware, async (req, res) => {
+        const hint = req.get("x-simulate-payout");
+        const simulate = deps.payer.mode === "simulated" &&
+            (hint === "fail" || hint === "unknown-landed" || hint === "unknown-lost") ? hint : undefined;
+        try {
+            const payout = await requestPayout(deps, req.body.workerId, simulate);
+            return res.status(payout.status === "PROCESSING" ? 202 : 200).json(payout);
+        } catch (error) {
+            if (error instanceof PayoutError) return res.status(error.status).json({ message: error.message });
+            if (error instanceof Error && error.message === "Worker not found") {
+                return res.status(404).json({ message: "Did not find requested worker" });
+            }
+            const message = error instanceof Error && error.message === "Treasury balance too low"
+                ? error.message : "Could not request payout";
+            return res.status(500).json({ message });
         }
-        await db.orm.public.Payouts.create({
-            worker_id: workerId,
-            status: "FAILED",
-            amount: BigInt(Math.floor(0.01 * LAMPORTS_PER_SOL)),
-            signature: txn_id
-        });
-        return res.status(500).json({ message: "Transaction failed" });
-    }
-})
-export default router;
+    });
+    return workerRouter;
+}

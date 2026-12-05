@@ -268,7 +268,7 @@ describe('Workers API — End-to-End', () => {
     expect(res.status).toBe(401);
   });
 
-  it('POST /workers/payout — happy path: moves pending into locked amount', async () => {
+  it('POST /workers/payout — happy path: settles the earned amount', async () => {
     const res = await http.post(
       `${API_URL}/workers/payout`,
       {},
@@ -276,30 +276,18 @@ describe('Workers API — End-to-End', () => {
     );
 
     expect(res.status).toBe(200);
-    expect(res.data.message).toBe('Payout initiated');
+    expect(res.data.status).toBe('DONE');
     expect(res.data.amount).toBe(EXPECTED_SUBMISSION_REWARD.toString());
     expect(res.data).toHaveProperty('signature');
   });
 
-  it('GET /workers/balance — after payout: pendingAmount = "0", lockedAmount = 10,000,000', async () => {
+  it('GET /workers/balance — after payout: paid amount includes the settled payout', async () => {
     const res = await http.get(`${API_URL}/workers/balance`, {
       headers: { Authorization: `Bearer ${workerToken}` },
     });
 
     expect(res.status).toBe(200);
-    expect(res.data.pendingAmount).toBe('0');
-    expect(res.data.lockedAmount).toBe(EXPECTED_SUBMISSION_REWARD.toString());
-  });
-
-  it('POST /workers/payout — when pending is 0: initiates payout with amount "0"', async () => {
-    const res = await http.post(
-      `${API_URL}/workers/payout`,
-      {},
-      { headers: { Authorization: `Bearer ${workerToken}` } }
-    );
-
-    expect(res.status).toBe(200);
-    expect(res.data.amount).toBe('0');
+    expect(res.data).toEqual({ pendingAmount: '0', lockedAmount: '0', paidAmount: EXPECTED_SUBMISSION_REWARD.toString() });
   });
 
   // ─── 6. MULTI-WORKER ISOLATION ─────────────────────────────────────────────

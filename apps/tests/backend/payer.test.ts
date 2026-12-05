@@ -274,6 +274,36 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     expect(rpc.getSignatureStatuses).toHaveBeenCalledWith([signature], { searchTransactionHistory: true });
   });
 
+  it("a bounded missing-status check can only refund within recent RPC history", async () => {
+    rpc.getSignatureStatuses.mockResolvedValue(status(null));
+    const input = { signature, lastValidBlockHeight: 100n, maxExpiryAgeBlocks: 300 };
+    rpc.getBlockHeight.mockResolvedValue(400);
+    expect((await payer.check(input)).status).toBe("failed");
+    rpc.getBlockHeight.mockResolvedValue(401);
+    expect((await payer.check(input)).status).toBe("unknown");
+    rpc.getSignatureStatuses.mockResolvedValue(status(confirmedStatus));
+    expect((await payer.check(input)).status).toBe("confirmed");
+  });
+
+  it("submit also keeps an old missing signature unknown", async () => {
+    vi.useFakeTimers();
+    const prepared = await prepare();
+    rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
+    rpc.getBlockHeight.mockResolvedValue(10000);
+    rpc.getSignatureStatuses.mockResolvedValue(status(null));
+    const outcome = payer.submit(prepared);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect((await outcome).status).toBe("unknown");
+  });
+
+  it("a proxy error wrapped by web3 as SendTransactionError can still have been forwarded", async () => {
+    const prepared = await prepare();
+    rpc.sendRawTransaction.mockRejectedValue(new SendTransactionError({
+      action: "simulate", signature: "", transactionMessage: "Upstream timed out", logs: [],
+    }));
+    expect((await payer.submit(prepared)).status).toBe("unknown");
+  });
+
   it("check uses the exact reasons", async () => {
     rpc.getSignatureStatuses.mockResolvedValue(status({ ...confirmedStatus, err: { InstructionError: [0, "x"] } }));
     rpc.getBlockHeight.mockResolvedValue(50);

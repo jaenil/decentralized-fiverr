@@ -12,6 +12,7 @@
     "test": "echo 'backend tests live in apps/tests: npm run test:backend:isolated -w tests' && exit 0",
     "postinstall": "prisma skills sync || exit 0",
     "contract:emit": "prisma contract emit",
+    "payouts:reconcile": "tsx scripts/reconcile-payouts.ts",
     "devnet:payer": "tsx scripts/devnet-payer-check.ts"
   },
   "keywords": [],

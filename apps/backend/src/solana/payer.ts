@@ -26,6 +26,13 @@ export interface PreparedTransfer {
 }
 export type SimulatedBehavior = "confirm" | "fail" | "unknown-landed" | "unknown-lost";
 
+interface TransferCheck {
+  signature: string;
+  lastValidBlockHeight: bigint;
+  /** Beyond this age a missing signature is inconclusive on a history-pruning RPC. */
+  maxExpiryAgeBlocks?: number;
+}
+
 export interface Payer {
   readonly mode: PaymentsMode;
   /** Treasury address. "simulated-treasury" in simulated mode. */
@@ -35,7 +42,7 @@ export interface Payer {
   /** Broadcasts and waits. Never throws: every error becomes an outcome. */
   submit(prepared: PreparedTransfer): Promise<TransferOutcome>;
   /** Asks the chain what happened to an earlier signature. Never throws. */
-  check(input: { signature: string; lastValidBlockHeight: bigint }): Promise<TransferOutcome>;
+  check(input: TransferCheck): Promise<TransferOutcome>;
 }
 
 /** Turns any thrown value into a short string without ever throwing itself. */
@@ -88,7 +95,7 @@ export class SimulatedPayer implements Payer {
     }
   }
 
-  async check(input: { signature: string; lastValidBlockHeight: bigint }): Promise<TransferOutcome> {
+  async check(input: TransferCheck): Promise<TransferOutcome> {
     switch (behaviorOf(input.signature)) {
       case "confirm":
       case "unknown-landed":
@@ -123,6 +130,8 @@ const CONFIRM_TIMEOUT_MS = 60_000;
  * transaction. The margin gives that node time to catch up before we ever call the transfer failed.
  */
 export const EXPIRY_MARGIN_BLOCKS = 150;
+// Reconciliation assumes the RPC serves signature history throughout this recent window.
+export const MAX_EXPIRY_AGE_BLOCKS = 300;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -179,7 +188,7 @@ export class SolanaPayer implements Payer {
       }
       const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
       for (;;) {
-        const outcome = await this.check(prepared);
+        const outcome = await this.check({ ...prepared, maxExpiryAgeBlocks: MAX_EXPIRY_AGE_BLOCKS });
         if (outcome.status !== "unknown") return outcome;
         if (Date.now() + CONFIRM_POLL_MS > deadline) return outcome;
         await sleep(CONFIRM_POLL_MS);
@@ -190,7 +199,7 @@ export class SolanaPayer implements Payer {
     }
   }
 
-  async check(input: { signature: string; lastValidBlockHeight: bigint }): Promise<TransferOutcome> {
+  async check(input: TransferCheck): Promise<TransferOutcome> {
     try {
       // Read the block height BEFORE the status (pinned by a test). If the height is already past the
       // expiry window, any block that could hold the transaction was produced before this read, so the
@@ -209,7 +218,11 @@ export class SolanaPayer implements Payer {
         if (status.err) return { status: "failed", reason: "Transaction failed on chain" };
         return { status: "confirmed" };
       }
-      if (height > BigInt(input.lastValidBlockHeight) + BigInt(EXPIRY_MARGIN_BLOCKS)) {
+      const blocksPastExpiry = height - input.lastValidBlockHeight;
+      if (input.maxExpiryAgeBlocks !== undefined && blocksPastExpiry > BigInt(input.maxExpiryAgeBlocks)) {
+        return { status: "unknown", reason: "Signature may be outside recent RPC history" };
+      }
+      if (blocksPastExpiry > BigInt(EXPIRY_MARGIN_BLOCKS)) {
         return { status: "failed", reason: "Blockhash expired before the transaction landed" };
       }
       return { status: "unknown", reason: "Transaction not found yet" };
@@ -219,19 +232,18 @@ export class SolanaPayer implements Payer {
   }
 }
 
-/**
- * A SendTransactionError means the RPC node answered the send with an error (preflight or
- * pre-forward rejection) and did not broadcast it: definite failure. Exception: "already been
- * processed" means this exact transaction is already on chain, so the outcome is not a failure.
- * Anything else (network error, timeout, malformed response) may have been broadcast: unknown.
- */
+// web3 wraps RPC errors (including proxy failures) as SendTransactionError. Only a specific
+// preflight rejection proves this send was rejected before broadcast.
 function sendErrorOutcome(e: unknown): TransferOutcome {
   if (e instanceof SendTransactionError) {
     const message = describeError(e);
     if (/already been processed|AlreadyProcessed/i.test(message)) {
       return { status: "unknown", reason: message };
     }
-    return { status: "failed", reason: message };
+    if (/^Transaction simulation failed:/i.test(e.transactionError.message)) {
+      return { status: "failed", reason: message };
+    }
+    return { status: "unknown", reason: message };
   }
   return { status: "unknown", reason: `Send outcome unknown: ${describeError(e)}` };
 }

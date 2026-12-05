@@ -1,13 +1,15 @@
 import express from "express";
 import cors from "cors";
 import userRouter from "./routers/users";
-import workerRouter from "./routers/workers";
+import { createWorkerRouter } from "./routers/workers";
+import { createPayerFromEnv, type Payer } from "./solana/payer";
 
-// Injected dependencies (payment drivers) are added by later tasks.
-export interface AppDeps {}
+export interface AppDeps {
+  payer: Payer;
+}
 
 export function createApp(overrides: Partial<AppDeps> = {}): express.Express {
-  void overrides;
+  const deps = { payer: overrides.payer ?? createPayerFromEnv() };
   const app = express();
   app.use(express.json());
   app.use(cors({ origin: "*" }));
@@ -21,7 +23,7 @@ export function createApp(overrides: Partial<AppDeps> = {}): express.Express {
     res.json({ status: "ok" });
   });
   app.use("/v1/users", userRouter);
-  app.use("/v1/workers", workerRouter);
+  app.use("/v1/workers", createWorkerRouter(deps));
 
   return app;
 }

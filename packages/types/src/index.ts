@@ -103,21 +103,28 @@ export interface SubmissionResponse {
 
 /**
  * Balance shape from GET /balance.
- * Both fields are Postgres bigints transmitted as strings over JSON.
+ * All fields are Postgres bigints transmitted as strings over JSON.
  */
 export interface WorkerBalanceResponse {
   /** Earned but not yet paid out. Wire type: string. */
   pendingAmount: string;
   /** Currently being processed in a payout. Wire type: string. */
   lockedAmount: string;
+  /** Lifetime confirmed payouts, in lamports. */
+  paidAmount: string;
 }
 
-export interface PayoutResponse {
-  message: string;
-  /** Lamport amount as string. Use lamportsToSol() to display. */
+export type PayoutStatus = "PROCESSING" | "DONE" | "FAILED";
+
+export interface PayoutRecord {
+  id: number;
+  status: PayoutStatus;
   amount: string;
-  signature: string;
+  signature: string | null;
+  failureReason: string | null;
 }
 
-// ─── (Future) Web3 / Solana types go here ─────────────────────────────────
-
+export type PayoutResponse = PayoutRecord;
+export interface PayoutListResponse {
+  payouts: PayoutRecord[];
+}
