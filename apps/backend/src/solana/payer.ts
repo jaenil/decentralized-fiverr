@@ -201,14 +201,20 @@ export class SolanaPayer implements Payer {
 
   async check(input: TransferCheck): Promise<TransferOutcome> {
     try {
-      // Read the block height BEFORE the status (pinned by a test). If the height is already past the
-      // expiry window, any block that could hold the transaction was produced before this read, so the
-      // status read that follows would see it. Reading in the other order could miss a landing between
-      // the reads. EXPIRY_MARGIN_BLOCKS covers the two reads being answered by different nodes.
-      const height = BigInt(await this.connection.getBlockHeight("confirmed"));
-      const { value } = await this.connection.getSignatureStatuses([input.signature], {
+      // Bounded checks need the slot and height from the same confirmed bank to detect a lagging
+      // signature-status node. The standalone unbounded check only requires the initial height.
+      const epoch = input.maxExpiryAgeBlocks === undefined
+        ? undefined
+        : await this.connection.getEpochInfo("confirmed");
+      const initialHeight = input.maxExpiryAgeBlocks === undefined
+        ? await this.connection.getBlockHeight("confirmed")
+        : epoch?.blockHeight;
+      const { context, value } = await this.connection.getSignatureStatuses([input.signature], {
         searchTransactionHistory: true,
       });
+      if (!Array.isArray(value) || value.length !== 1) {
+        return { status: "unknown", reason: "Unexpected signature status response" };
+      }
       const status = value[0];
       if (status) {
         const settled = status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized";
@@ -218,14 +224,32 @@ export class SolanaPayer implements Payer {
         if (status.err) return { status: "failed", reason: "Transaction failed on chain" };
         return { status: "confirmed" };
       }
+      if (initialHeight === undefined || !Number.isSafeInteger(initialHeight) || initialHeight < 0) {
+        return { status: "unknown", reason: "Missing confirmed block height" };
+      }
+      const height = BigInt(initialHeight);
       const blocksPastExpiry = height - input.lastValidBlockHeight;
-      if (input.maxExpiryAgeBlocks !== undefined && blocksPastExpiry > BigInt(input.maxExpiryAgeBlocks)) {
-        return { status: "unknown", reason: "Signature may be outside recent RPC history" };
+      if (status !== null || blocksPastExpiry <= BigInt(EXPIRY_MARGIN_BLOCKS)) {
+        return { status: "unknown", reason: "Transaction not found yet" };
       }
-      if (blocksPastExpiry > BigInt(EXPIRY_MARGIN_BLOCKS)) {
-        return { status: "failed", reason: "Blockhash expired before the transaction landed" };
+      if (input.maxExpiryAgeBlocks !== undefined) {
+        const maxAge = BigInt(input.maxExpiryAgeBlocks);
+        if (blocksPastExpiry > maxAge) {
+          return { status: "unknown", reason: "Signature may be outside recent RPC history" };
+        }
+        if (!epoch || !Number.isSafeInteger(epoch.absoluteSlot) || epoch.absoluteSlot < 0 ||
+            !Number.isSafeInteger(context?.slot) || context.slot < epoch.absoluteSlot) {
+          return { status: "unknown", reason: "Signature status context does not establish expiry" };
+        }
+        // The status read may have crossed the history cutoff since the first height sample.
+        const postHeight = BigInt(await this.connection.getBlockHeight({
+          commitment: "confirmed", minContextSlot: context.slot,
+        }));
+        if (postHeight < height || postHeight - input.lastValidBlockHeight > maxAge) {
+          return { status: "unknown", reason: "Signature may be outside recent RPC history" };
+        }
       }
-      return { status: "unknown", reason: "Transaction not found yet" };
+      return { status: "failed", reason: "Blockhash expired before the transaction landed" };
     } catch (e) {
       return { status: "unknown", reason: `RPC error: ${describeError(e)}` };
     }

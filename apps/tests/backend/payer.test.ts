@@ -63,7 +63,10 @@ function stubBlockHeight(payer: SolanaPayer) {
   });
 }
 
-const status = (s: object | null) => ({ context: { slot: 1 }, value: [s] });
+const status = (s: object | null) => ({ context: { slot: 1000 }, value: [s] });
+const epochInfo = (blockHeight: number, absoluteSlot = blockHeight) => ({
+  epoch: 0, slotsInEpoch: 432000, slotIndex: absoluteSlot, absoluteSlot, blockHeight,
+});
 const confirmedStatus = { slot: 1, confirmations: 1, err: null, confirmationStatus: "confirmed" };
 
 async function caught(fn: () => unknown): Promise<Error> {
@@ -277,18 +280,57 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
   it("a bounded missing-status check can only refund within recent RPC history", async () => {
     rpc.getSignatureStatuses.mockResolvedValue(status(null));
     const input = { signature, lastValidBlockHeight: 100n, maxExpiryAgeBlocks: 300 };
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(400));
     rpc.getBlockHeight.mockResolvedValue(400);
     expect((await payer.check(input)).status).toBe("failed");
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(401));
     rpc.getBlockHeight.mockResolvedValue(401);
     expect((await payer.check(input)).status).toBe("unknown");
     rpc.getSignatureStatuses.mockResolvedValue(status(confirmedStatus));
     expect((await payer.check(input)).status).toBe("confirmed");
   });
 
+  it("keeps a missing signature unknown when history expires during the status read", async () => {
+    let height = 399;
+    rpc.getEpochInfo.mockImplementation(async () => epochInfo(height, 490));
+    rpc.getBlockHeight.mockImplementation(async () => height);
+    rpc.getSignatureStatuses.mockImplementation(async () => {
+      height = 401;
+      return { context: { slot: 500 }, value: [null] };
+    });
+    const outcome = await payer.check({ signature, lastValidBlockHeight: 100n, maxExpiryAgeBlocks: 300 });
+    expect(outcome.status).toBe("unknown");
+    expect(rpc.getBlockHeight).toHaveBeenLastCalledWith({ commitment: "confirmed", minContextSlot: 500 });
+  });
+
+  it("keeps a missing signature unknown when its status node is behind the expiry sample", async () => {
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(260, 280));
+    rpc.getBlockHeight.mockResolvedValue(260);
+    rpc.getSignatureStatuses.mockResolvedValue({ context: { slot: 95 }, value: [null] });
+
+    const outcome = await payer.check({ signature, lastValidBlockHeight: 100n, maxExpiryAgeBlocks: 300 });
+    expect(outcome.status).toBe("unknown");
+    expect(rpc.getEpochInfo).toHaveBeenCalledWith("confirmed");
+  });
+
+  it.each([
+    { value: [] },
+    { value: [null, confirmedStatus] },
+    { value: [confirmedStatus, null] },
+  ])("keeps a mismatched number of signature statuses unknown (%j)", async ({ value }) => {
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(260));
+    rpc.getBlockHeight.mockResolvedValue(260);
+    rpc.getSignatureStatuses.mockResolvedValue({ context: { slot: 300 }, value });
+
+    const outcome = await payer.check({ signature, lastValidBlockHeight: 100n, maxExpiryAgeBlocks: 300 });
+    expect(outcome.status).toBe("unknown");
+  });
+
   it("submit also keeps an old missing signature unknown", async () => {
     vi.useFakeTimers();
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(10000));
     rpc.getBlockHeight.mockResolvedValue(10000);
     rpc.getSignatureStatuses.mockResolvedValue(status(null));
     const outcome = payer.submit(prepared);
@@ -409,7 +451,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
     rpc.getSignatureStatuses.mockResolvedValue(status(confirmedStatus));
-    rpc.getBlockHeight.mockResolvedValue(50);
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(50));
     expect(await payer.submit(prepared)).toEqual({ status: "confirmed" });
   });
 
@@ -417,7 +459,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
     rpc.getSignatureStatuses.mockResolvedValue(status({ ...confirmedStatus, err: { InstructionError: [0, "x"] } }));
-    rpc.getBlockHeight.mockResolvedValue(50);
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(50));
     expect(await payer.submit(prepared)).toEqual({ status: "failed", reason: "Transaction failed on chain" });
   });
 
@@ -425,7 +467,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     vi.useFakeTimers();
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
-    rpc.getBlockHeight.mockResolvedValue(50);
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(50));
     rpc.getSignatureStatuses
       .mockResolvedValueOnce(status(null))
       .mockResolvedValueOnce(status(null))
@@ -447,7 +489,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
     rpc.getSignatureStatuses.mockResolvedValue(status(null));
-    rpc.getBlockHeight.mockResolvedValue(50); // blockhash still valid the whole time
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(50)); // blockhash still valid the whole time
     let settled = false;
     const pending = payer.submit(prepared).then((o) => ((settled = true), o));
     await vi.advanceTimersByTimeAsync(58_000);
@@ -462,7 +504,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     vi.useFakeTimers();
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
-    rpc.getBlockHeight.mockResolvedValue(50);
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(50));
     rpc.getSignatureStatuses
       .mockResolvedValueOnce(
         status({ slot: 1, confirmations: 0, confirmationStatus: "processed", err: { InstructionError: [0, { Custom: 1 }] } }),
@@ -479,7 +521,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     const prepared = await prepare(); // lastValidBlockHeight 100
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
     rpc.getSignatureStatuses.mockResolvedValue(status(null));
-    rpc.getBlockHeight.mockResolvedValue(101 + 149);
+    rpc.getEpochInfo.mockResolvedValue(epochInfo(250));
     const pending = payer.submit(prepared);
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await pending).status).toBe("unknown");
@@ -490,7 +532,8 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
     rpc.getSignatureStatuses.mockResolvedValue(status(null));
-    rpc.getBlockHeight.mockResolvedValueOnce(99).mockResolvedValue(251);
+    rpc.getEpochInfo.mockResolvedValueOnce(epochInfo(99)).mockResolvedValue(epochInfo(251));
+    rpc.getBlockHeight.mockResolvedValue(251);
     const pending = payer.submit(prepared);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await pending).toEqual({ status: "failed", reason: "Blockhash expired before the transaction landed" });
@@ -501,7 +544,7 @@ describe("SolanaPayer (Connection stubbed with vi.spyOn(Connection.prototype, â€
     const prepared = await prepare();
     rpc.sendRawTransaction.mockResolvedValue(prepared.signature);
     rpc.getSignatureStatuses.mockRejectedValue(new Error("429 Too Many Requests"));
-    rpc.getBlockHeight.mockRejectedValue("not even an Error");
+    rpc.getEpochInfo.mockRejectedValue("not even an Error");
     const pending = payer.submit(prepared);
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await pending).status).toBe("unknown");
