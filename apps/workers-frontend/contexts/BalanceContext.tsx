@@ -10,34 +10,60 @@ import {
   type ReactNode,
 } from "react";
 import type { AxiosError } from "axios";
-import { getBalance, requestPayout } from "@/lib/api";
 import { lamportsToSol } from "@repo/config";
+import type { PayoutRecord } from "@repo/types";
+import { getBalance, listPayouts, requestPayout } from "@/lib/api";
 
 interface BalanceState {
   pendingSol: string;
   lockedSol: string;
-  /** Raw lamport value for logic (e.g. disabling payout button) */
-  rawPendingLamports: bigint;
+  paidAmount: bigint;
   loadingBalance: boolean;
   payingOut: boolean;
+  canPayout: boolean;
+  lastPayout: PayoutRecord | null;
   payoutMsg: string | null;
+  payouts: PayoutRecord[];
+  loadingPayouts: boolean;
+  payoutHistoryError: string | null;
   balanceError: string | null;
   fetchBalance: () => Promise<void>;
+  refreshPayouts: () => Promise<void>;
   payout: () => Promise<void>;
 }
 
 const BalanceContext = createContext<BalanceState | null>(null);
+const processingMessage =
+  "Payout is being confirmed. Press Withdraw again in a minute to check.";
+
+function payoutResultMessage(payout: PayoutRecord): string {
+  switch (payout.status) {
+    case "PROCESSING":
+      return processingMessage;
+    case "DONE": {
+      const amount = `Paid ${lamportsToSol(payout.amount)} SOL`;
+      return payout.signature ? `${amount} · ${payout.signature}` : amount;
+    }
+    case "FAILED": {
+      const reason = payout.failureReason ?? "Transfer failed";
+      return `Payout failed: ${reason}. Your balance was restored.`;
+    }
+  }
+}
 
 export function BalanceProvider({ children }: { children: ReactNode }) {
-  const [pendingSol, setPendingSol] = useState("0.0000");
-  const [lockedSol, setLockedSol] = useState("0.0000");
-  const [rawPendingLamports, setRawPendingLamports] = useState(0n);
+  const [balance, setBalance] = useState({ pending: 0n, locked: 0n, paid: 0n });
   const [loadingBalance, setLoadingBalance] = useState(false);
   const [payingOut, setPayingOut] = useState(false);
-  const [payoutMsg, setPayoutMsg] = useState<string | null>(null);
+  const [lastPayout, setLastPayout] = useState<PayoutRecord | null>(null);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
+  const [loadingPayouts, setLoadingPayouts] = useState(true);
+  const [payoutHistoryError, setPayoutHistoryError] = useState<string | null>(null);
   const [balanceError, setBalanceError] = useState<string | null>(null);
 
   const requested = useRef(0);
+  const historyRequest = useRef(0);
   const active = useRef(true);
   const inFlight = useRef<Promise<void> | null>(null);
   const payoutInFlight = useRef(false);
@@ -46,6 +72,7 @@ export function BalanceProvider({ children }: { children: ReactNode }) {
     return () => {
       active.current = false;
       requested.current += 1;
+      historyRequest.current += 1;
     };
   }, []);
 
@@ -63,10 +90,11 @@ export function BalanceProvider({ children }: { children: ReactNode }) {
           if (active.current && version === requested.current) {
             const pending = BigInt(result.pendingAmount);
             const locked = BigInt(result.lockedAmount);
-            if (pending < 0n || locked < 0n) throw new Error("Invalid balance");
-            setRawPendingLamports(pending);
-            setPendingSol(lamportsToSol(pending));
-            setLockedSol(lamportsToSol(locked));
+            const paid = BigInt(result.paidAmount);
+            if (pending < 0n || locked < 0n || paid < 0n) {
+              throw new Error("Invalid balance");
+            }
+            setBalance({ pending, locked, paid });
             setBalanceError(null);
           }
         } catch {
@@ -82,47 +110,75 @@ export function BalanceProvider({ children }: { children: ReactNode }) {
     return inFlight.current;
   }, []);
 
+  const refreshPayouts = useCallback(async () => {
+    const version = ++historyRequest.current;
+    const isCurrent = () => active.current && version === historyRequest.current;
+    setLoadingPayouts(true);
+    setPayoutHistoryError(null);
+    try {
+      const result = await listPayouts();
+      if (isCurrent()) setPayouts(result.payouts);
+    } catch {
+      if (isCurrent()) setPayoutHistoryError("Could not load payout history.");
+    } finally {
+      if (isCurrent()) setLoadingPayouts(false);
+    }
+  }, []);
+
+  // Locked funds can be checked again even when there is no new pending balance.
+  const canPayout =
+    !payingOut && !loadingBalance && !balanceError &&
+    (balance.pending > 0n || balance.locked > 0n);
+
   const payout = useCallback(async () => {
-    if (
-      payoutInFlight.current ||
-      rawPendingLamports <= 0n ||
-      Boolean(balanceError) ||
-      loadingBalance
-    )
-      return;
+    if (payoutInFlight.current || !canPayout) return;
     payoutInFlight.current = true;
     setPayingOut(true);
-    setPayoutMsg(null);
+    setLastPayout(null);
+    setPayoutError(null);
     try {
       const result = await requestPayout();
-      if (!active.current) return;
-      setPayoutMsg(
-        `Payout of ${lamportsToSol(result.amount)} SOL initiated. Reference: ${result.signature}`,
-      );
-      await fetchBalance();
+      if (active.current) setLastPayout(result);
     } catch (cause) {
       const error = cause as AxiosError<{ message?: string }>;
-      if (active.current)
-        setPayoutMsg(
-          error.response?.data?.message ?? "Payout failed. Please try again.",
+      const message = error.response?.data?.message;
+      if (active.current) {
+        setPayoutError(
+          error.response?.status === 409 &&
+            message === "A payout is already in progress"
+            ? processingMessage
+            : message ?? "Payout failed. Please try again.",
         );
+      }
     } finally {
+      // A failed request may still have reached the server. Check the current state.
+      if (active.current) {
+        void refreshPayouts();
+        await fetchBalance();
+      }
       payoutInFlight.current = false;
       if (active.current) setPayingOut(false);
     }
-  }, [fetchBalance, rawPendingLamports, balanceError, loadingBalance]);
+  }, [canPayout, fetchBalance, refreshPayouts]);
 
   return (
     <BalanceContext.Provider
       value={{
-        pendingSol,
-        lockedSol,
-        rawPendingLamports,
+        pendingSol: lamportsToSol(balance.pending),
+        lockedSol: lamportsToSol(balance.locked),
+        paidAmount: balance.paid,
         loadingBalance,
         payingOut,
-        payoutMsg,
+        canPayout,
+        lastPayout,
+        payoutMsg:
+          payoutError ?? (lastPayout ? payoutResultMessage(lastPayout) : null),
+        payouts,
+        loadingPayouts,
+        payoutHistoryError,
         balanceError,
         fetchBalance,
+        refreshPayouts,
         payout,
       }}
     >

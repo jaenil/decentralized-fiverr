@@ -7,6 +7,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { PayoutRecord } from "@repo/types";
+import TaskLayout from "@/app/task/layout";
 import TaskPage from "@/app/task/page";
 import { BalanceProvider, useBalance } from "@/contexts/BalanceContext";
 import { useNextTask } from "@/hooks/useNextTask";
@@ -15,9 +17,15 @@ const api = vi.hoisted(() => ({
   submitOption: vi.fn(),
   getBalance: vi.fn(),
   requestPayout: vi.fn(),
+  listPayouts: vi.fn(),
 }));
 vi.mock("@/lib/api", () => api);
 vi.mock("next/image", () => ({ default: () => null }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+const auth = vi.hoisted(() => ({ token: "test-worker-token" }));
+vi.mock("@/hooks/useWorkerAuth", () => ({
+  useWorkerAuth: () => ({ ...auth, status: "authenticated" }),
+}));
 const task = {
   id: 7,
   title: "Choose a thumbnail",
@@ -28,17 +36,28 @@ const task = {
     { id: 12, task_id: 7, image_url: "" },
   ],
 };
+const processing: PayoutRecord = {
+  id: 1,
+  status: "PROCESSING",
+  amount: "10000000",
+  signature: "test-sig",
+  failureReason: null,
+};
+const completed: PayoutRecord = { ...processing, status: "DONE" };
+const failed: PayoutRecord = {
+  ...processing,
+  id: 2,
+  status: "FAILED",
+  failureReason: "Transaction failed on chain",
+};
+
 beforeEach(() => {
+  auth.token = "test-worker-token";
   api.getNextTask.mockResolvedValue({ task });
   api.submitOption.mockResolvedValue({ submissionId: 42, nextTask: null });
   api.getBalance.mockResolvedValue({ pendingAmount: "0", lockedAmount: "0", paidAmount: "0" });
-  api.requestPayout.mockResolvedValue({
-    id: 1,
-    status: "PROCESSING",
-    failureReason: null,
-    amount: "10000000",
-    signature: "test-sig",
-  });
+  api.requestPayout.mockResolvedValue(processing);
+  api.listPayouts.mockResolvedValue({ payouts: [] });
 });
 it("refreshes earned balance after one successful vote", async () => {
   render(
@@ -183,7 +202,7 @@ it("keeps the accepted vote when refreshing balance fails", async () => {
   expect(await screen.findByText(/Could not load balance/)).toBeVisible();
   expect(screen.queryByText(/Submission failed/)).not.toBeInTheDocument();
 });
-it("allows retry after failed payout and reports initiation, not completion", async () => {
+it("allows a retry after a payout request fails", async () => {
   api.getBalance.mockResolvedValue({
     pendingAmount: "10000000",
     lockedAmount: "0",
@@ -198,10 +217,11 @@ it("allows retry after failed payout and reports initiation, not completion", as
   const button = await screen.findByRole("button", { name: "Withdraw SOL" });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
-  await screen.findByText(/Payout failed/);
+  await screen.findByText("Payout failed. Please try again.");
+  await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   expect(
-    await screen.findByText(/Payout of 0.0100 SOL initiated/),
+    await screen.findByText("Payout is being confirmed. Press Withdraw again in a minute to check."),
   ).toBeVisible();
 });
 it("prevents duplicate votes before the response arrives", async () => {
@@ -320,4 +340,101 @@ it("allows next task while the post-vote balance refresh is still pending", asyn
   });
   fireEvent.click(next);
   expect(await screen.findByText("Next thumbnail")).toBeVisible();
+});
+
+it.each([
+  ["PROCESSING", processing, "Payout is being confirmed. Press Withdraw again in a minute to check."],
+  ["DONE", completed, "Paid 0.0100 SOL · test-sig"],
+  ["FAILED", failed, "Payout failed: Transaction failed on chain. Your balance was restored."],
+] as const)("shows the %s payout result and updates history", async (_, record, message) => {
+  api.getBalance.mockResolvedValue({
+    pendingAmount: "10000000",
+    lockedAmount: "0",
+    paidAmount: "0",
+  });
+  api.requestPayout.mockImplementation(async () => {
+    api.listPayouts.mockResolvedValue({ payouts: [record] });
+    return record;
+  });
+
+  render(
+    <BalanceProvider>
+      <TaskPage />
+    </BalanceProvider>,
+  );
+  const withdraw = screen.getByRole("button", { name: "Withdraw SOL" });
+  await waitFor(() => expect(withdraw).toBeEnabled());
+  fireEvent.click(withdraw);
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(await screen.findByText(`${record.status} · 0.0100 SOL`)).toBeVisible();
+});
+
+it("allows checking a processing payout with no pending balance after a reload", async () => {
+  api.getBalance.mockResolvedValue({
+    pendingAmount: "0",
+    lockedAmount: "10000000",
+    paidAmount: "0",
+  });
+  api.listPayouts.mockResolvedValue({ payouts: [processing] });
+  api.requestPayout.mockResolvedValue(completed);
+  render(
+    <BalanceProvider>
+      <TaskPage />
+    </BalanceProvider>,
+  );
+  expect(await screen.findByText("PROCESSING · 0.0100 SOL")).toBeVisible();
+  const withdraw = screen.getByRole("button", { name: "Withdraw SOL" });
+  await waitFor(() => expect(withdraw).toBeEnabled());
+  fireEvent.click(withdraw);
+  expect(await screen.findByText("Paid 0.0100 SOL · test-sig")).toBeVisible();
+});
+
+it("keeps the confirmed payout result when refreshing balance and history fails", async () => {
+  api.getBalance
+    .mockResolvedValueOnce({ pendingAmount: "10000000", lockedAmount: "0", paidAmount: "0" })
+    .mockRejectedValue(new Error("offline"));
+  api.listPayouts
+    .mockResolvedValueOnce({ payouts: [] })
+    .mockRejectedValue(new Error("offline"));
+  api.requestPayout.mockResolvedValue(completed);
+  render(
+    <BalanceProvider>
+      <TaskPage />
+    </BalanceProvider>,
+  );
+  const withdraw = screen.getByRole("button", { name: "Withdraw SOL" });
+  await waitFor(() => expect(withdraw).toBeEnabled());
+  fireEvent.click(withdraw);
+  expect(await screen.findByText("Could not load balance. Please refresh.")).toBeVisible();
+  expect(await screen.findByText("Could not load payout history.")).toBeVisible();
+  expect(screen.getByText("Paid 0.0100 SOL · test-sig")).toBeVisible();
+});
+
+it("shows only the current session's paid total and payout history", async () => {
+  api.getBalance.mockResolvedValue({
+    pendingAmount: "0",
+    lockedAmount: "0",
+    paidAmount: "9007199254799999",
+  });
+  api.listPayouts.mockResolvedValue({ payouts: [completed] });
+  const { rerender } = render(
+    <TaskLayout>
+      <TaskPage />
+    </TaskLayout>,
+  );
+  expect(await screen.findByText("9007199.2547 SOL")).toBeVisible();
+  expect(await screen.findByText("DONE · 0.0100 SOL")).toBeVisible();
+
+  auth.token = "another-worker-token";
+  api.getBalance.mockResolvedValue({ pendingAmount: "0", lockedAmount: "0", paidAmount: "0" });
+  api.listPayouts.mockResolvedValue({ payouts: [] });
+  rerender(
+    <TaskLayout>
+      <TaskPage />
+    </TaskLayout>,
+  );
+
+  expect(screen.queryByText("9007199.2547 SOL")).not.toBeInTheDocument();
+  expect(screen.queryByText("DONE · 0.0100 SOL")).not.toBeInTheDocument();
+  expect(await screen.findByText("No payouts yet.")).toBeVisible();
 });

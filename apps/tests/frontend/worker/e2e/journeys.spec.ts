@@ -1,3 +1,4 @@
+import type { PayoutRecord } from "@repo/types";
 import {
   test,
   expect,
@@ -20,15 +21,17 @@ const task = {
     { id: 12, task_id: 7, image_url: "https://example.com/thumb1.jpg" },
   ],
 };
-test("wallet login, vote, balance and payout initiation", async ({
+test("wallet login, vote, balance and payout confirmation", async ({
   page,
   network,
 }) => {
   let pending = "0",
     locked = "0",
+    paid = "0",
     votes = 0,
-    payouts = 0,
+    payoutRequests = 0,
     taskRequests = 0;
+  let payout: PayoutRecord | null = null;
   network.handle(async (route) => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
@@ -57,7 +60,7 @@ test("wallet login, vote, balance and payout initiation", async ({
     }
     if (path === "/v1/workers/balance") {
       await route.fulfill({
-        json: { pendingAmount: pending, lockedAmount: locked, paidAmount: "0" },
+        json: { pendingAmount: pending, lockedAmount: locked, paidAmount: paid },
       });
       return true;
     }
@@ -69,21 +72,36 @@ test("wallet login, vote, balance and payout initiation", async ({
       await route.fulfill({ json: { submissionId: 42, nextTask: null } });
       return true;
     }
+    if (path === "/v1/workers/payouts") {
+      expect(request.method()).toBe("GET");
+      await route.fulfill({ json: { payouts: payout ? [payout] : [] } });
+      return true;
+    }
     if (path === "/v1/workers/payout") {
       expect(request.method()).toBe("POST");
-      payouts++;
-      pending = "0";
-      locked = "10000000";
-      await route.fulfill({
-        status: 202,
-        json: {
+      payoutRequests++;
+      if (payout === null) {
+        locked = pending;
+        pending = "0";
+        payout = {
           id: 1,
           status: "PROCESSING",
           failureReason: null,
           amount: locked,
           signature: "test-reference",
-        },
-      });
+        };
+        await route.fulfill({ status: 202, json: payout });
+      } else if (payoutRequests === 2) {
+        await route.fulfill({
+          status: 409,
+          json: { message: "A payout is already in progress" },
+        });
+      } else {
+        payout = { ...payout, status: "DONE" };
+        paid = locked;
+        locked = "0";
+        await route.fulfill({ json: payout });
+      }
       return true;
     }
     return false;
@@ -93,6 +111,7 @@ test("wallet login, vote, balance and payout initiation", async ({
   await connectWallet(page);
   await page.getByRole("button", { name: "Sign In with Wallet" }).click();
   await expect(page).toHaveURL(/\/task$/);
+  await expect(page.getByText("No payouts yet.")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Withdraw SOL" }),
   ).toBeDisabled();
@@ -119,12 +138,25 @@ test("wallet login, vote, balance and payout initiation", async ({
     page.getByRole("heading", { name: "Another task" }),
   ).toBeVisible();
   expect(taskRequests).toBe(requestsBeforeVote + 1);
-  await page.getByRole("button", { name: "Withdraw SOL" }).click();
-  await expect(page.getByText(/Payout of 0.0100 SOL initiated/)).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Withdraw SOL" }),
-  ).toBeDisabled();
-  expect(payouts).toBe(1);
+  const withdraw = page.getByRole("button", { name: "Withdraw SOL" });
+  const processingMessage = page.getByText(
+    "Payout is being confirmed. Press Withdraw again in a minute to check.",
+  );
+  await withdraw.click();
+  await expect(processingMessage).toBeVisible();
+  await expect(page.getByText("PROCESSING · 0.0100 SOL")).toBeVisible();
+  await expect(withdraw).toBeEnabled();
+  expect(payoutRequests).toBe(1);
+  await withdraw.click();
+  await expect(processingMessage).toBeVisible();
+  await expect(withdraw).toBeEnabled();
+  expect(payoutRequests).toBe(2);
+  await withdraw.click();
+  await expect(page.getByText("Paid 0.0100 SOL · test-reference")).toBeVisible();
+  await expect(page.getByText("DONE · 0.0100 SOL")).toBeVisible();
+  await expect(page.getByRole("navigation")).toContainText("Paid: 0.0100 SOL");
+  await expect(withdraw).toBeDisabled();
+  expect(payoutRequests).toBe(3);
   await page.getByRole("button", { name: "Disconnect" }).click();
   await expect(page).toHaveURL(/\/login$/);
 });
@@ -138,6 +170,10 @@ test("recovers from task request failure then shows an empty queue", async ({
   let noTasks = false;
   network.handle(async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/v1/workers/payouts") {
+      await route.fulfill({ json: { payouts: [] } });
+      return true;
+    }
     if (path === "/v1/workers/balance") {
       await route.fulfill({ json: { pendingAmount: "0", lockedAmount: "0", paidAmount: "0" } });
       return true;
@@ -178,6 +214,10 @@ test("a second tab login synchronizes without deleting the session", async ({
       expect(body.nonce).toBe("e2e-nonce");
       expect(body.signature).toBeTruthy();
       await route.fulfill({ json: { token: "two-tab-worker" } });
+      return true;
+    }
+    if (path === "/v1/workers/payouts") {
+      await route.fulfill({ json: { payouts: [] } });
       return true;
     }
     if (path === "/v1/workers/balance") {

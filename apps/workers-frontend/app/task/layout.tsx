@@ -13,7 +13,7 @@ export default function TaskLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const { status } = useWorkerAuth();
+  const { status, token } = useWorkerAuth();
 
   useEffect(() => {
     if (status === "anonymous") router.replace("/login");
@@ -21,7 +21,7 @@ export default function TaskLayout({
   if (status !== "authenticated") return <Spinner />;
 
   return (
-    <BalanceProvider>
+    <BalanceProvider key={token}>
       <div className="min-h-screen bg-zinc-950 text-white flex flex-col">
         <WorkerNavbar />
         <main className="flex-1 container mx-auto px-4 py-8">{children}</main>

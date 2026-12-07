@@ -5,6 +5,7 @@ import type {
   SubmissionResponse,
   WorkerBalanceResponse,
   PayoutResponse,
+  PayoutListResponse,
 } from "@repo/types";
 
 export type { WorkerTask, TaskOption } from "@repo/types";
@@ -72,6 +73,12 @@ export async function getBalance(): Promise<WorkerBalanceResponse> {
   const { data } = await apiClient.get<WorkerBalanceResponse>(
     "/v1/workers/balance",
   );
+  return data;
+}
+
+/** GET /v1/workers/payouts */
+export async function listPayouts(): Promise<PayoutListResponse> {
+  const { data } = await apiClient.get<PayoutListResponse>("/v1/workers/payouts");
   return data;
 }
 
