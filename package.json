@@ -11,6 +11,7 @@
     "gate": "npm run check-types && npm run test:backend && npm run test:frontend:user -w tests && npm run test:frontend:worker -w tests"
   },
   "devDependencies": {
+    "@prisma/cli-engine": "0.6.1",
     "prettier": "3.9.6",
     "turbo": "^2.11.2",
     "typescript": "7.0.2"
