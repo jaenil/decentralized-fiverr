@@ -1,4 +1,4 @@
-name: Frontend checks
+name: Checks
 on:
   pull_request:
   push:
@@ -28,3 +28,27 @@ jobs:
           path: |
             apps/tests/test-results/
             apps/tests/playwright-report/
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm install --global npm@11.17.0
+      - run: npm ci --legacy-peer-deps --ignore-scripts
+      - run: npm run check-types -w backend
+      - name: Locate PostgreSQL 16
+        run: |
+          PG_BIN=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$PG_BIN/initdb" || ! -x "$PG_BIN/pg_ctl" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+          test -x "$PG_BIN/initdb"
+          test -x "$PG_BIN/pg_ctl"
+          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
+      - run: npm run test:backend:isolated -w tests
