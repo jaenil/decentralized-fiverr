@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { SimulatedPayer, type Payer } from "../../backend/src/solana/payer";
+import { SolanaFundingVerifier } from "../../backend/src/solana/funding";
 import { startApp } from "./helpers/app";
 import { signupWorker } from "./helpers/auth";
 import { balance, history, payout, workerWithOneVote } from "./helpers/payouts";
@@ -144,6 +145,7 @@ describe.skipIf(process.env.DF_ISOLATED_TEST !== "1")("Driver and recovery bound
     const { worker } = await workerWithOneVote();
     let requestedSimulation: unknown = "unset";
     const app = await startApp({
+      fundingVerifier: new SolanaFundingVerifier("http://127.0.0.1:1", base.address),
       payer: {
         ...base,
         mode: "solana",

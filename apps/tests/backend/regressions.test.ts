@@ -95,18 +95,49 @@ describe("Known unfinished behavior — current contract", () => {
     expect(replay.data.token).toEqual(expect.any(String));
   });
 
-  it("currently accepts an unfunded signature and reuses it for another task", async () => {
-    const user = await signupUser();
-    const signature = `unfunded-${crypto.randomUUID()}`;
-    const first = await task(user.token, signature);
-    const second = await task(user.token, signature);
-    expect(second.taskId).not.toBe(first.taskId);
-  });
-
   it.todo(
     "Reject expired, consumed, or never-issued login challenges once nonce storage exists",
   );
-  it.todo(
-    "Verify payment sender, recipient, amount, confirmation and transaction reuse once RPC verification exists",
-  );
+});
+
+describe("Funding receipts", () => {
+  const body = () => ({
+    signature: crypto.randomUUID(),
+    options: [{ imageUrl: "a" }, { imageUrl: "b" }],
+  });
+  const create = (token: string, payment: ReturnType<typeof body>) =>
+    http.post(`${API_URL}/users/task`, payment, { headers: headers(token) });
+
+  it("returns the existing task when a customer retries after a lost response", async () => {
+    const user = await signupUser();
+    const payment = body();
+    const first = await create(user.token, payment);
+    expect(first.data).toEqual({ id: expect.any(Number), alreadyCreated: false });
+    const retry = await create(user.token, payment);
+    expect(retry.status).toBe(200);
+    expect(retry.data).toEqual({ id: first.data.id, alreadyCreated: true });
+  });
+
+  it("two simultaneous creations using one payment produce one task", async () => {
+    const user = await signupUser();
+    const payment = body();
+    const results = await Promise.all([create(user.token, payment), create(user.token, payment)]);
+    expect(results.map(r => r.status)).toEqual([200, 200]);
+    expect(results[0].data.id).toBe(results[1].data.id);
+    expect(results.map(r => r.data.alreadyCreated).sort()).toEqual([false, true]);
+    const list = await http.get(`${API_URL}/users/tasks`, { headers: headers(user.token) });
+    expect(list.data.tasks).toHaveLength(1);
+  });
+
+  it("refuses another customer racing to claim the same payment", async () => {
+    const [a, b] = await Promise.all([signupUser(), signupUser()]);
+    const payment = body();
+    const results = await Promise.all([create(a.token, payment), create(b.token, payment)]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(results.find(r => r.status === 409)?.data).toEqual({ message: "Payment signature already used" });
+  });
+
+  it("reports the simulated mode without authentication", async () => {
+    expect((await http.get(`${API_URL}/config`)).data).toEqual({ paymentsMode: "simulated", treasuryAddress: null });
+  });
 });

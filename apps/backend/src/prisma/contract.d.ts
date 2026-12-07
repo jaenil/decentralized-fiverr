@@ -34,7 +34,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'b89a860bec7bbcbc5c7b3a85fde2701e9be1e5b618e6f953a889766441f37a7e'>;
+  StorageHashBase<'8b47139ea2c338f32b82f2d1e78dbc1d03338183b6dfb54b6d4fe1bba6cc5caa'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
@@ -273,6 +273,7 @@ export type FieldOutputTypes = {
     readonly Task: {
       readonly amount: CodecTypes['pg/int8@1']['output'];
       readonly done: CodecTypes['pg/bool@1']['output'];
+      readonly funding_mode: 'SIMULATED' | 'SOLANA';
       readonly id: CodecTypes['pg/int4@1']['output'];
       readonly max_submissions: CodecTypes['pg/int4@1']['output'];
       readonly reward_per_vote: CodecTypes['pg/int8@1']['output'];
@@ -322,6 +323,7 @@ export type FieldInputTypes = {
     readonly Task: {
       readonly amount: CodecTypes['pg/int8@1']['input'];
       readonly done: CodecTypes['pg/bool@1']['input'];
+      readonly funding_mode: 'SIMULATED' | 'SOLANA';
       readonly id: CodecTypes['pg/int4@1']['input'];
       readonly max_submissions: CodecTypes['pg/int4@1']['input'];
       readonly reward_per_vote: CodecTypes['pg/int8@1']['input'];
@@ -371,6 +373,7 @@ export type StorageColumnTypes = {
     readonly Task: {
       readonly amount: CodecTypes['pg/int8@1']['output'];
       readonly done: CodecTypes['pg/bool@1']['output'];
+      readonly funding_mode: 'SIMULATED' | 'SOLANA';
       readonly id: CodecTypes['pg/int4@1']['output'];
       readonly max_submissions: CodecTypes['pg/int4@1']['output'];
       readonly reward_per_vote: CodecTypes['pg/int8@1']['output'];
@@ -420,6 +423,7 @@ export type StorageColumnInputTypes = {
     readonly Task: {
       readonly amount: CodecTypes['pg/int8@1']['input'];
       readonly done: CodecTypes['pg/bool@1']['input'];
+      readonly funding_mode: 'SIMULATED' | 'SOLANA';
       readonly id: CodecTypes['pg/int4@1']['input'];
       readonly max_submissions: CodecTypes['pg/int4@1']['input'];
       readonly reward_per_vote: CodecTypes['pg/int8@1']['input'];
@@ -478,6 +482,7 @@ export namespace Models {
   export type public_Task = {
     amount: CodecTypes['pg/int8@1']['output'];
     done: CodecTypes['pg/bool@1']['output'];
+    funding_mode: 'SIMULATED' | 'SOLANA';
     id: CodecTypes['pg/int4@1']['output'];
     max_submissions: CodecTypes['pg/int4@1']['output'];
     reward_per_vote: CodecTypes['pg/int8@1']['output'];
@@ -765,6 +770,15 @@ type ContractBase = Omit<
                     readonly value: DefaultLiteralValue<'pg/bool@1', false>;
                   };
                 };
+                readonly funding_mode: {
+                  readonly nativeType: 'text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly default: {
+                    readonly kind: 'literal';
+                    readonly value: DefaultLiteralValue<'pg/text@1', 'SIMULATED'>;
+                  };
+                };
                 readonly id: {
                   readonly nativeType: 'int4';
                   readonly codecId: 'pg/int4@1';
@@ -834,7 +848,7 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [];
+              uniques: readonly [{ readonly columns: readonly ['signature'] }];
               indexes: readonly [
                 {
                   readonly name: 'Task_user_id_idx_6c952402';
@@ -1159,6 +1173,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly funding_mode: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
@@ -1231,6 +1249,7 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly amount: { readonly column: 'amount' };
                 readonly done: { readonly column: 'done' };
+                readonly funding_mode: { readonly column: 'funding_mode' };
                 readonly id: { readonly column: 'id' };
                 readonly max_submissions: { readonly column: 'max_submissions' };
                 readonly reward_per_vote: { readonly column: 'reward_per_vote' };

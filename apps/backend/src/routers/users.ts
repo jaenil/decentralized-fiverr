@@ -9,13 +9,14 @@ import { userMiddleware } from "../middleware/userMiddleware";
 import { getTaskResults } from "../services/taskResults";
 import { createTaskInput, getTaskSubmissions } from "../types";
 
-import type { TaskListResponse, TaskStatus } from "@repo/types";
+import type { AppDeps } from "../app";
+import type { CreateTaskResponse, TaskListResponse, TaskStatus } from "@repo/types";
 import { LAMPORTS_PER_SOL } from "../config";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 import { PublicKey } from "@solana/web3.js";
 
-const router = Router();
+const commonRoutes = Router();
 const client = new S3Client({
     credentials: {
         "accessKeyId": process.env.AWS_ACCESS_KEY_ID || "",
@@ -26,7 +27,7 @@ const client = new S3Client({
 
 //signin with a wallet
 //must sign a message for the purpose
-router.post("/signup", async (req, res) => {
+commonRoutes.post("/signup", async (req, res) => {
 
     const { name, address, nonce, signature } = req.body;
 
@@ -77,7 +78,7 @@ router.post("/signup", async (req, res) => {
     res.json({ token });
 })
 
-router.get("/preSignedUrl", userMiddleware, async (req, res) => {
+commonRoutes.get("/preSignedUrl", userMiddleware, async (req, res) => {
 
     const command = new PutObjectCommand({
         Bucket: "decentralized-fiverr-jp",
@@ -92,55 +93,7 @@ router.get("/preSignedUrl", userMiddleware, async (req, res) => {
     }
 })
 
-//creating a task
-//for now assume amount = 1  signature verificationlogic from signature later 
-router.post("/task", userMiddleware, async (req, res) => {
-    const parsedData = createTaskInput.safeParse(req.body)
-    if (!parsedData.success) {
-        return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
-    }
-    const amount = BigInt(Math.round(parsedData.data.totalBudgetSol * LAMPORTS_PER_SOL));
-    if (amount / BigInt(parsedData.data.maxSubmissions) === 0n) {
-        return res.status(411).json({ message: "budget too small for the number of votes" });
-    }
-    //create a transction with two things firstly create the task and then create the options
-    try {
-        const task = await db.transaction(async (tx) => {
-            const { maxSubmissions } = parsedData.data;
-            const rewardPerVote = amount / BigInt(maxSubmissions);
-
-            const newTask = await tx.orm.public.Task.create({
-                user_id: req.body.userId,
-                title: parsedData.data.title ?? "Select the most clickable thumbnail",
-                signature: parsedData.data.signature,
-                amount,
-                reward_per_vote: rewardPerVote,
-                max_submissions: maxSubmissions,
-                submission_count: 0,
-                done: false,
-                status: "ACTIVE",
-            });
-            //now need to go through the entire options array and create new options
-            const options = parsedData.data.options;
-            await Promise.all(
-                options.map((opt) =>
-                    tx.orm.public.Option.create({
-                        task_id: newTask.id,
-                        image_url: opt.imageUrl,
-                    })
-                )
-            );
-            return newTask;
-        });
-
-        return res.status(200).json({ "id": task.id });
-    } catch (e) {
-        console.log(`transaction rolled back,error:${e}`);
-        return res.status(500).json({ message: "Failed to create task" });
-    }
-})
-
-router.get("/task", userMiddleware, async (req, res) => {
+commonRoutes.get("/task", userMiddleware, async (req, res) => {
     const parsedData = getTaskSubmissions.safeParse(req.query);
     if (!parsedData.success) {
         return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
@@ -165,7 +118,7 @@ router.get("/task", userMiddleware, async (req, res) => {
 })
 
 //list the caller's tasks, newest first
-router.get("/tasks", userMiddleware, async (req, res) => {
+commonRoutes.get("/tasks", userMiddleware, async (req, res) => {
     const tasks = await db.orm.public.Task.where({ user_id: req.body.userId })
         .orderBy((t) => t.id.desc())
         .all();
@@ -183,11 +136,81 @@ router.get("/tasks", userMiddleware, async (req, res) => {
 })
 
 //TODO get nonce endpoint ,additionally storing the nonce in the db 
-router.get("/nonce", (req, res) => {
+commonRoutes.get("/nonce", (req, res) => {
   // For now, we return a simple hardcoded or time-based string.
   const nonce = `Sign in to application decentralized fiverr at ${Date.now()}`;
   
   res.json({ nonce });
 });
 
-export default router;
+function isUniqueViolation(error: unknown): boolean {
+    if (!error || typeof error !== "object") return false;
+    if ("sqlState" in error && error.sqlState === "23505") return true;
+    return error instanceof Error && error.cause !== error && isUniqueViolation(error.cause);
+}
+
+export function createUserRouter(deps: AppDeps) {
+    const router = Router();
+    router.use(commonRoutes);
+    router.post("/task", userMiddleware, async (req, res) => {
+        const parsedData = createTaskInput.safeParse(req.body)
+        if (!parsedData.success) {
+            return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
+        }
+        const amount = BigInt(Math.round(parsedData.data.totalBudgetSol * LAMPORTS_PER_SOL));
+        if (amount / BigInt(parsedData.data.maxSubmissions) === 0n) {
+            return res.status(411).json({ message: "budget too small for the number of votes" });
+        }
+        const { signature, maxSubmissions } = parsedData.data;
+        const userId: number = req.body.userId;
+        const existing = () => db.orm.public.Task.where({ signature }).first();
+        const respondExisting = (task: { id: number; user_id: number }) => task.user_id === userId
+            ? res.json({ id: task.id, alreadyCreated: true } satisfies CreateTaskResponse)
+            : res.status(409).json({ message: "Payment signature already used" });
+        try {
+            const receipt = await existing();
+            if (receipt) return respondExisting(receipt);
+
+            const user = await db.orm.public.User.where({ id: userId }).first();
+            if (!user) return res.status(404).json({ message: "User not found" });
+            const funding = await deps.fundingVerifier.verify({ signature, payerAddress: user.address, expectedLamports: amount });
+            if (!funding.ok) return res.status(402).json({ message: funding.reason });
+
+            const task = await db.transaction(async (tx) => {
+                const rewardPerVote = amount / BigInt(maxSubmissions);
+
+                const newTask = await tx.orm.public.Task.create({
+                    user_id: userId,
+                    title: parsedData.data.title ?? "Select the most clickable thumbnail",
+                    signature,
+                    funding_mode: deps.payer.mode === "solana" ? "SOLANA" : "SIMULATED",
+                    amount,
+                    reward_per_vote: rewardPerVote,
+                    max_submissions: maxSubmissions,
+                    submission_count: 0,
+                    done: false,
+                    status: "ACTIVE",
+                });
+                const options = parsedData.data.options;
+                await Promise.all(
+                    options.map((opt) =>
+                        tx.orm.public.Option.create({
+                            task_id: newTask.id,
+                            image_url: opt.imageUrl,
+                        })
+                    )
+                );
+                return newTask;
+            });
+
+            return res.json({ id: task.id, alreadyCreated: false } satisfies CreateTaskResponse);
+        } catch (e) {
+            if (isUniqueViolation(e)) {
+                const receipt = await existing();
+                if (receipt) return respondExisting(receipt);
+            }
+            return res.status(500).json({ message: "Failed to create task" });
+        }
+    })
+    return router;
+}

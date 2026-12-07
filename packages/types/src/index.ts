@@ -20,8 +20,14 @@ export interface CreateTaskPayload {
   totalBudgetSol?: number;
 }
 
+export interface AppConfigResponse {
+  paymentsMode: "simulated" | "solana";
+  treasuryAddress: string | null;
+}
+
 export interface CreateTaskResponse {
   id: number;
+  alreadyCreated: boolean;
 }
 
 export type TaskStatus = "ACTIVE" | "COMPLETED" | "EXHAUSTED";

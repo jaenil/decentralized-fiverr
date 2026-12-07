@@ -21,7 +21,8 @@ model Task {
 
   user_id          Int
   user             User         @relation(fields: [user_id], references: [id])
-  signature        String
+  signature        String       @unique
+  funding_mode     PaymentsMode @default(SIMULATED)
   amount           BigInt
   reward_per_vote  BigInt       @default(10000000)
   max_submissions  Int          @default(100)

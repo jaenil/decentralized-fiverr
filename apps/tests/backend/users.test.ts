@@ -92,7 +92,7 @@ describe('Users API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Select best thumbnail',
-        signature: `sig_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/thumb1.jpg' },
           { imageUrl: 'https://example.com/thumb2.jpg' },
@@ -112,7 +112,7 @@ describe('Users API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Select best of 3',
-        signature: `sig3_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/opt1.jpg' },
           { imageUrl: 'https://example.com/opt2.jpg' },
@@ -130,7 +130,7 @@ describe('Users API — End-to-End', () => {
     const res = await http.post(
       `${API_URL}/users/task`,
       {
-        signature: `sig_default_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/a.jpg' },
           { imageUrl: 'https://example.com/b.jpg' },
@@ -229,7 +229,7 @@ describe('Users API — End-to-End', () => {
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
   const validBody = () => ({
     title: 'List test task',
-    signature: `sig_${Date.now()}_${Math.random()}`,
+    signature: crypto.randomUUID(),
     options: [
       { imageUrl: 'https://example.com/thumb1.jpg' },
       { imageUrl: 'https://example.com/thumb2.jpg' },

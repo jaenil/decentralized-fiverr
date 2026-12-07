@@ -18,7 +18,7 @@ const createTask = async (token: string): Promise<{ taskId: number }> => {
     `${API_URL}/users/task`,
     {
       title: 'Next-task determinism',
-      signature: `next_sig_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      signature: crypto.randomUUID(),
       options: [
         { imageUrl: 'https://example.com/next-1.jpg' },
         { imageUrl: 'https://example.com/next-2.jpg' },
@@ -53,7 +53,7 @@ describe('Workers API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Worker Suite Seed Task',
-        signature: `seed_sig_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://seed.example.com/opt-1.jpg' },
           { imageUrl: 'https://seed.example.com/opt-2.jpg' },
@@ -298,7 +298,7 @@ describe('Workers API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Multi-worker Task',
-        signature: `multi_sig_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/multi-1.jpg' },
           { imageUrl: 'https://example.com/multi-2.jpg' },
@@ -340,7 +340,7 @@ describe('Workers API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Custom budget task',
-        signature: `budget_sig_${Date.now()}`,
+        signature: crypto.randomUUID(),
         totalBudgetSol: 0.5,
         maxSubmissions: 10,
         options: [
@@ -411,7 +411,7 @@ describe('Workers API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'At-cap task',
-        signature: `cap_sig_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        signature: crypto.randomUUID(),
         maxSubmissions: 1,
         options: [{ imageUrl: 'https://example.com/cap-1.jpg' }, { imageUrl: 'https://example.com/cap-2.jpg' }],
       },
@@ -453,7 +453,7 @@ describe('Workers API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'At-cap heal task',
-        signature: `heal_sig_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        signature: crypto.randomUUID(),
         maxSubmissions: 2,
         options: [{ imageUrl: 'https://example.com/heal-1.jpg' }, { imageUrl: 'https://example.com/heal-2.jpg' }],
       },
