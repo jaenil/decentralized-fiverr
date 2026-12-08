@@ -1,4 +1,4 @@
-import { Connection, SystemProgram } from "@solana/web3.js";
+import { Connection, PublicKey, SystemProgram } from "@solana/web3.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertDevnetUrl } from "../../backend/scripts/devnet-funding-check";
 import { assertLedgerMode } from "../../backend/src/services/ledger";
@@ -79,6 +79,21 @@ it.each([100, 150])(
     });
   },
 );
+
+it.each([
+  [transfer(PAYER, TREASURY, 125), { ok: true, lamports: 125n }],
+  [transfer("other"), { ok: false, reason: "No transfer to the treasury from this address" }],
+  [transfer(PAYER, "other"), { ok: false, reason: "No transfer to the treasury from this address" }],
+  [transfer(PAYER, TREASURY, 99), { ok: false, reason: "Transfer amount below task budget" }],
+] as const)("checks a system transfer invoked by a wallet program %#", async (inner, expected) => {
+  const walletProgram = new PublicKey(new Uint8Array(32).fill(1));
+  const envelope = {
+    meta: { err: null, innerInstructions: [{ index: 0, instructions: [{ ...inner, stackHeight: 2 }] }] },
+    transaction: { message: { instructions: [{ programId: walletProgram, accounts: [], data: "2", stackHeight: 1 }] } },
+  };
+  getTx().mockResolvedValue(envelope as never);
+  expect(await verifier.verify(input)).toEqual(expected);
+});
 
 it("returns a safe reason on RPC failure", async () => {
   getTx().mockRejectedValue(new Error("private RPC URL"));

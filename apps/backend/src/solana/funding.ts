@@ -49,7 +49,11 @@ export class SolanaFundingVerifier implements FundingVerifier {
         return { ok: false, reason: "Transaction failed on chain" };
 
       let largest: bigint | undefined;
-      for (const ix of tx.transaction.message.instructions) {
+      const instructions = [
+        ...tx.transaction.message.instructions,
+        ...(tx.meta.innerInstructions ?? []).flatMap(group => group.instructions),
+      ];
+      for (const ix of instructions) {
         if (
           !("parsed" in ix) ||
           ix.program !== "system" ||

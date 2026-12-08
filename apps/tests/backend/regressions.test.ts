@@ -118,6 +118,22 @@ describe("Funding receipts", () => {
     expect(retry.data).toEqual({ id: first.data.id, alreadyCreated: true });
   });
 
+  it.each([true, false])("looks up a claimed signature before validating the draft (owner = %s)", async (sameOwner) => {
+    const owner = await signupUser();
+    const requester = sameOwner ? owner : await signupUser();
+    const payment = body();
+    const first = await create(owner.token, payment);
+    expect(first.status).toBe(200);
+    const options = { headers: headers(requester.token) };
+    const url = `${API_URL}/users/task`;
+    const result = await http.post(url, { signature: payment.signature }, options);
+    expect(result.status).toBe(sameOwner ? 200 : 409);
+    expect(result.data).toEqual(sameOwner
+      ? { id: first.data.id, alreadyCreated: true }
+      : { message: "Payment signature already used" });
+    expect((await http.post(url, { signature: crypto.randomUUID() }, options)).status).toBe(411);
+  });
+
   it("two simultaneous creations using one payment produce one task", async () => {
     const user = await signupUser();
     const payment = body();

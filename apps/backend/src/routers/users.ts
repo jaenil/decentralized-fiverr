@@ -153,23 +153,26 @@ export function createUserRouter(deps: AppDeps) {
     const router = Router();
     router.use(commonRoutes);
     router.post("/task", userMiddleware, async (req, res) => {
-        const parsedData = createTaskInput.safeParse(req.body)
-        if (!parsedData.success) {
-            return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
-        }
-        const amount = BigInt(Math.round(parsedData.data.totalBudgetSol * LAMPORTS_PER_SOL));
-        if (amount / BigInt(parsedData.data.maxSubmissions) === 0n) {
-            return res.status(411).json({ message: "budget too small for the number of votes" });
-        }
-        const { signature, maxSubmissions } = parsedData.data;
+        const receiptSignature = createTaskInput.shape.signature.safeParse(req.body.signature);
         const userId: number = req.body.userId;
-        const existing = () => db.orm.public.Task.where({ signature }).first();
+        const existing = (signature: string) => db.orm.public.Task.where({ signature }).first();
         const respondExisting = (task: { id: number; user_id: number }) => task.user_id === userId
             ? res.json({ id: task.id, alreadyCreated: true } satisfies CreateTaskResponse)
             : res.status(409).json({ message: "Payment signature already used" });
         try {
-            const receipt = await existing();
-            if (receipt) return respondExisting(receipt);
+            if (receiptSignature.success) {
+                const receipt = await existing(receiptSignature.data);
+                if (receipt) return respondExisting(receipt);
+            }
+            const parsedData = createTaskInput.safeParse(req.body)
+            if (!parsedData.success) {
+                return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
+            }
+            const amount = BigInt(Math.round(parsedData.data.totalBudgetSol * LAMPORTS_PER_SOL));
+            if (amount / BigInt(parsedData.data.maxSubmissions) === 0n) {
+                return res.status(411).json({ message: "budget too small for the number of votes" });
+            }
+            const { signature, maxSubmissions } = parsedData.data;
 
             const user = await db.orm.public.User.where({ id: userId }).first();
             if (!user) return res.status(404).json({ message: "User not found" });
@@ -205,8 +208,8 @@ export function createUserRouter(deps: AppDeps) {
 
             return res.json({ id: task.id, alreadyCreated: false } satisfies CreateTaskResponse);
         } catch (e) {
-            if (isUniqueViolation(e)) {
-                const receipt = await existing();
+            if (receiptSignature.success && isUniqueViolation(e)) {
+                const receipt = await existing(receiptSignature.data);
                 if (receipt) return respondExisting(receipt);
             }
             return res.status(500).json({ message: "Failed to create task" });
