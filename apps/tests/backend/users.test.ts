@@ -75,6 +75,18 @@ describe('Users API — End-to-End', () => {
     expect(keys.size).toBe(4);
   });
 
+  it('GET /users/preSignedUrl — leaves the checksum unset for a body supplied by the browser', async () => {
+    const res = await http.get(`${API_URL}/users/preSignedUrl`, {
+      params: { contentType: 'image/png' },
+      headers: auth(userToken),
+    });
+
+    expect(res.status).toBe(200);
+    const search = new URL(res.data.url).searchParams;
+    expect(search.get('X-Amz-SignedHeaders')).toBe('content-type;host');
+    expect([...search.keys()].filter((key) => key.toLowerCase().includes('checksum'))).toEqual([]);
+  });
+
   it('GET /users/preSignedUrl — rejects unsupported or missing content types with 411', async () => {
     for (const params of [{ contentType: 'image/gif' }, { contentType: 'image/JPEG' }, {}]) {
       const res = await http.get(`${API_URL}/users/preSignedUrl`, {

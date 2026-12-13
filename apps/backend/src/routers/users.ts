@@ -32,6 +32,8 @@ const client = new S3Client({
         "secretAccessKey": process.env.AWS_SECRET_ACCESS_KEY || "",
     },
     region,
+    // The browser supplies the body after signing, so there is nothing to checksum yet.
+    requestChecksumCalculation: "WHEN_REQUIRED",
 });
 
 //signin with a wallet
