@@ -104,6 +104,7 @@ test("creates a task through uploads and refreshes results", async ({
 }) => {
   await installWallet(page, { seeded: true });
   await recordUploads(page);
+  const imageBase = "https://d3bjd59ge2rr0k.cloudfront.net";
   let presigned = 0,
     uploads = 0,
     created = 0,
@@ -120,9 +121,14 @@ test("creates a task through uploads and refreshes results", async ({
       return true;
     }
     if (url.pathname === "/v1/users/preSignedUrl") {
-      presigned++;
+      expect(url.searchParams.get("contentType")).toBe("image/png");
+      const key = `7/${++presigned}.png`;
       await route.fulfill({
-        json: { url: `https://uploads.example/${presigned}.png?sig=test` },
+        json: {
+          url: `https://uploads.example/${key}?sig=test`,
+          key,
+          publicUrl: `${imageBase}/${key}`,
+        },
       });
       return true;
     }
@@ -143,7 +149,11 @@ test("creates a task through uploads and refreshes results", async ({
         title: "Thumbnail vote",
         signature: "manual-signature",
       });
-      expect(request.postDataJSON().options).toHaveLength(2);
+      const options: { imageUrl: string }[] = request.postDataJSON().options;
+      expect(options.map(({ imageUrl }) => imageUrl).sort()).toEqual([
+        `${imageBase}/7/1.png`,
+        `${imageBase}/7/2.png`,
+      ]);
       await route.fulfill({ json: { id: 7 } });
       return true;
     }
@@ -157,7 +167,14 @@ test("creates a task through uploads and refreshes results", async ({
           maxSubmissions: 100,
           amount: "1000000000",
           totalVotes: votes,
-          options: [{ id: 1, task_id: 7, image_url: "", voteCount: votes }],
+          options: [
+            {
+              id: 1,
+              task_id: 7,
+              image_url: `${imageBase}/7/1.png`,
+              voteCount: votes,
+            },
+          ],
         },
       });
       return true;
@@ -176,6 +193,7 @@ test("creates a task through uploads and refreshes results", async ({
   await page.getByRole("button", { name: "Create Task", exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard\/task\/7$/);
   await expect(page.getByText("Total votes: 0")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Option 1" })).toBeVisible();
   expect(created).toBe(1);
   expect(await page.evaluate(() => Promise.all(window.__uploadBodies))).toEqual(
     [Array.from(PNG), Array.from(PNG)],

@@ -31,6 +31,23 @@ it("renders an image from a configured host and rejects an unlisted host", async
   expect(screen.queryByRole("img")).not.toBeInTheDocument();
 });
 
+it("configures Next Image with literal hostnames only", async () => {
+  vi.stubEnv(
+    "NEXT_PUBLIC_IMAGE_HOSTS",
+    " cdn.example.test,*.wild.example,https://bad.example ",
+  );
+  vi.resetModules();
+  const { taskImagePatterns } = await import("@/lib/task-images");
+  expect(taskImagePatterns).toEqual([
+    {
+      protocol: "https",
+      hostname: "cdn.example.test",
+      port: "",
+      pathname: "/**",
+    },
+  ]);
+});
+
 it.each([
   [undefined, `${s3}/1/old/image.jpg?versionId=1`],
   [cdn, `https://${cdn}/1/old/image.jpg`],

@@ -84,10 +84,14 @@ beforeEach(() => {
   api.getPreSignedUrl.mockReset();
   api.getPreSignedUrl
     .mockResolvedValueOnce({
-      url: pendingTask.imageUrls[0] + "?signature=test",
+      url: "https://signer.example/7/a.png?signature=test",
+      key: "7/a.png",
+      publicUrl: pendingTask.imageUrls[0],
     })
     .mockResolvedValueOnce({
-      url: pendingTask.imageUrls[1] + "?signature=test",
+      url: "https://signer.example/7/b.png?signature=test",
+      key: "7/b.png",
+      publicUrl: pendingTask.imageUrls[1],
     });
   api.createTask
     .mockReset()

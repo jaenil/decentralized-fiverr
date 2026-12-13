@@ -3,29 +3,20 @@
 import Image from "next/image";
 import { useState } from "react";
 import type { OptionResult } from "@repo/types";
+import { isAllowedImageUrl } from "@/lib/image-hosts";
 
 interface Props {
   options: OptionResult[];
   totalVotes: number;
 }
 
-function formatImageUrl(url: string): string {
-  const cloudfront = process.env.NEXT_PUBLIC_CLOUDFRONT_URL;
-  if (!cloudfront) return url;
-  if (url.includes(".amazonaws.com/")) {
-    const key = url.split(".amazonaws.com/")[1];
-    return `${cloudfront.replace(/\/$/, "")}/${key}`;
-  }
-  return url;
-}
-
 function ResultImage({ url, index }: { url: string; index: number }) {
   const [failed, setFailed] = useState(false);
-  return failed || !url ? (
+  return failed || !isAllowedImageUrl(url) ? (
     <p className="p-3 text-sm text-zinc-400">Image unavailable</p>
   ) : (
     <Image
-      src={formatImageUrl(url)}
+      src={url}
       alt={`Option ${index + 1}`}
       fill
       sizes="128px"
@@ -42,8 +33,7 @@ export default function TaskResults({ options, totalVotes: total }: Props) {
         <p>No thumbnail options are available for this task.</p>
       )}
       {options.map((opt, i) => {
-        const pct =
-          total > 0 ? Math.round((opt.voteCount / total) * 100) : 0;
+        const pct = total > 0 ? Math.round((opt.voteCount / total) * 100) : 0;
 
         return (
           <div key={opt.id} className="flex gap-4 items-center">

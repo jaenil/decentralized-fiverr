@@ -65,11 +65,12 @@ export async function signup(
 
 /** GET /v1/users/preSignedUrl — get a pre-signed S3 upload URL */
 export async function getPreSignedUrl(
+  contentType: string,
   signal?: AbortSignal,
 ): Promise<PreSignedUrlResponse> {
   const { data } = await apiClient.get<PreSignedUrlResponse>(
     "/v1/users/preSignedUrl",
-    { signal },
+    { params: { contentType }, signal },
   );
   return data;
 }

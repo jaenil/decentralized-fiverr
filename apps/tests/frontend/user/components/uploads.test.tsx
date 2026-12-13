@@ -45,7 +45,9 @@ beforeEach(() => {
     value: vi.fn(),
   });
   api.getPreSignedUrl.mockResolvedValue({
-    url: "https://uploads.example/a.png?signature=test",
+    url: "https://uploads.example/7/a.png?signature=test",
+    key: "7/a.png",
+    publicUrl: "https://cdn.example.test/7/a.png",
   });
   api.uploadToS3.mockResolvedValue(undefined);
   api.createTask.mockResolvedValue({ id: 7 });
@@ -143,13 +145,17 @@ it("can retry after a failed upload and keeps uploaded URLs in the create payloa
   await act(async () => {
     expect(await result.current.submitTask(payload)).toBe(7);
   });
+  expect(api.getPreSignedUrl).toHaveBeenCalledWith(
+    "image/png",
+    expect.any(AbortSignal),
+  );
   expect(api.createTask).toHaveBeenCalledWith(
     {
       title: "Task",
       signature: "sig",
       options: [
-        { imageUrl: "https://uploads.example/a.png" },
-        { imageUrl: "https://uploads.example/a.png" },
+        { imageUrl: "https://cdn.example.test/7/a.png" },
+        { imageUrl: "https://cdn.example.test/7/a.png" },
       ],
     },
     expect.any(AbortSignal),

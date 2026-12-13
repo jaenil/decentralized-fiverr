@@ -121,13 +121,9 @@ export function useTasks() {
 
   const uploadImage = useCallback(
     async (file: File, signal?: AbortSignal): Promise<string> => {
-      const { url } = await getPreSignedUrl(signal);
+      const { url, publicUrl } = await getPreSignedUrl(file.type, signal);
       await uploadToS3(url, file, signal);
-      const source = new URL(url);
-      const cloudfront = process.env.NEXT_PUBLIC_CLOUDFRONT_URL;
-      return cloudfront
-        ? `${cloudfront.replace(/\/$/, "")}${source.pathname}`
-        : url.split("?")[0];
+      return publicUrl;
     },
     [],
   );
