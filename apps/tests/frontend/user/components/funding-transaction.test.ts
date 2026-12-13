@@ -43,3 +43,25 @@ it("sends the requested transfer and reports its signature before a failed confi
   ).rejects.toThrow("failed to confirm");
   expect(confirmTransaction).toHaveBeenCalledWith("sig-transfer", "confirmed");
 });
+
+it("rejects payment from the treasury wallet without asking it to send", async () => {
+  const treasury = new PublicKey(new Uint8Array(32).fill(2));
+  const sendTransaction = vi.fn(async () => "unused-signature");
+  const confirmTransaction = vi.fn(async () => ({ value: { err: null } }));
+  const onSignature = vi.fn();
+
+  await expect(
+    payTaskBudget({
+      connection: { confirmTransaction } as unknown as Connection,
+      wallet: { publicKey: treasury, sendTransaction },
+      treasuryAddress: treasury.toBase58(),
+      lamports: 500000000n,
+      onSignature,
+    }),
+  ).rejects.toThrow(
+    "Use a wallet other than the treasury to pay for this task.",
+  );
+  expect(sendTransaction).not.toHaveBeenCalled();
+  expect(confirmTransaction).not.toHaveBeenCalled();
+  expect(onSignature).not.toHaveBeenCalled();
+});

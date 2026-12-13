@@ -66,10 +66,7 @@ function writeDrafts(drafts: PendingTask[]): void {
   }
 }
 
-export function checkPendingTaskStorage(
-  draft: Omit<PendingTask, "signature">,
-): void {
-  const sample = { ...draft, signature: "1".repeat(88) };
+export function checkPendingTaskStorage(sample: PendingTask): void {
   if (!isPendingTask(sample)) throw new Error("The payment draft is invalid.");
   const probeKey = `${KEY}_probe`;
   try {

@@ -17,10 +17,16 @@ export async function payTaskBudget(input: {
   onSignature: (signature: string) => void;
 }): Promise<string> {
   const { connection, wallet, treasuryAddress, lamports, onSignature } = input;
+  const treasury = new PublicKey(treasuryAddress);
+  if (wallet.publicKey.equals(treasury)) {
+    throw new Error(
+      "Use a wallet other than the treasury to pay for this task.",
+    );
+  }
   const transaction = new Transaction().add(
     SystemProgram.transfer({
       fromPubkey: wallet.publicKey,
-      toPubkey: new PublicKey(treasuryAddress),
+      toPubkey: treasury,
       lamports,
     }),
   );

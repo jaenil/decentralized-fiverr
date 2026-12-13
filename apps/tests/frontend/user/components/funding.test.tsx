@@ -302,3 +302,42 @@ it("can finish creating with a known signature when disk storage fails after pay
   );
   expect(payTaskBudget).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  { description: "allows a task at the API limit", overage: 0 },
+  {
+    description: "rejects a task one byte over the API limit before payment",
+    overage: 1,
+  },
+])("$description", async ({ overage }) => {
+  const payloadWithoutTitle = {
+    title: "",
+    signature: "1".repeat(88),
+    maxSubmissions: pendingTask.maxSubmissions,
+    totalBudgetSol: pendingTask.totalBudgetSol,
+    options: pendingTask.imageUrls.map((imageUrl) => ({ imageUrl })),
+  };
+  const titleBytes =
+    100 * 1024 + overage - JSON.stringify(payloadWithoutTitle).length;
+  const title =
+    "🎨".repeat(Math.floor(titleBytes / 4)) + "x".repeat(titleBytes % 4);
+
+  render(<CreateTaskPage />);
+  const pay = await fillForm();
+  fireEvent.change(screen.getByLabelText("Title (optional)"), {
+    target: { value: title },
+  });
+  fireEvent.click(pay);
+
+  if (overage) {
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /shorten the title/i,
+    );
+    expect(payTaskBudget).not.toHaveBeenCalled();
+    expect(api.createTask).not.toHaveBeenCalled();
+    expect(storedDraft()).toBeNull();
+  } else {
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard/task/9"));
+    expect(payTaskBudget).toHaveBeenCalledOnce();
+  }
+});

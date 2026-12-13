@@ -19,7 +19,15 @@ import {
   savePendingTask,
   type PendingTask,
 } from "@/lib/pending-task";
-import type { TaskListResponse, TaskResultsResponse } from "@repo/types";
+import type {
+  CreateTaskPayload,
+  TaskListResponse,
+  TaskResultsResponse,
+} from "@repo/types";
+
+// Match the backend's Express JSON body limit.
+const MAX_CREATE_TASK_BYTES = 100 * 1024;
+const MAX_SIGNATURE_SAMPLE = "1".repeat(88);
 
 type WalletFunding = Pick<
   Parameters<typeof payTaskBudget>[0],
@@ -58,20 +66,21 @@ async function withPaymentLock<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+function paidTaskPayload(task: PendingTask): CreateTaskPayload {
+  return {
+    title: task.title,
+    signature: task.signature,
+    maxSubmissions: task.maxSubmissions,
+    totalBudgetSol: task.totalBudgetSol,
+    options: task.imageUrls.map((imageUrl) => ({ imageUrl })),
+  };
+}
+
 async function createPaidTask(
   task: PendingTask,
   { signal, assertCurrent }: TaskAttempt,
 ) {
-  const { id } = await createTask(
-    {
-      title: task.title,
-      signature: task.signature,
-      maxSubmissions: task.maxSubmissions,
-      totalBudgetSol: task.totalBudgetSol,
-      options: task.imageUrls.map((imageUrl) => ({ imageUrl })),
-    },
-    signal,
-  );
+  const { id } = await createTask(paidTaskPayload(task), signal);
   assertCurrent();
   clearPendingTask(task);
   return id;
@@ -247,7 +256,17 @@ export function useTasks() {
               maxSubmissions: votes,
               totalBudgetSol: budget,
             };
-            checkPendingTaskStorage(draft);
+            const sample = { ...draft, signature: MAX_SIGNATURE_SAMPLE };
+            const request = JSON.stringify(paidTaskPayload(sample));
+            if (
+              new TextEncoder().encode(request).byteLength >
+              MAX_CREATE_TASK_BYTES
+            ) {
+              throw new Error(
+                "Task details are too large to submit. Shorten the title and try again.",
+              );
+            }
+            checkPendingTaskStorage(sample);
             const paymentSignature = await payTaskBudget({
               connection: funding.connection,
               treasuryAddress: funding.treasuryAddress,
