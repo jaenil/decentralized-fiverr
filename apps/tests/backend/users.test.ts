@@ -45,16 +45,56 @@ describe('Users API — End-to-End', () => {
 
   // ─── 2. PRESIGNED URL ───────────────────────────────────────────────────────
 
-  it('GET /users/preSignedUrl — happy path: returns an S3 upload URL', async () => {
+  it('GET /users/preSignedUrl — returns unique keys with the correct extension and signs the content type', async () => {
+    const bucket = process.env.S3_BUCKET || 'decentralized-fiverr-jp';
+    const region = process.env.AWS_REGION || 'ap-south-1';
+    const defaultBase = `https://${bucket}.s3.${region}.amazonaws.com`;
+    const publicBase = (process.env.PUBLIC_IMAGE_BASE_URL || defaultBase).replace(/\/+$/, '');
+    const keys = new Set<string>();
+    for (const [contentType, extension] of [
+      ['image/png', 'png'],
+      ['image/jpeg', 'jpg'],
+      ['image/webp', 'webp'],
+      ['image/png', 'png'],
+    ]) {
+      const res = await http.get(`${API_URL}/users/preSignedUrl`, {
+        params: { contentType },
+        headers: auth(userToken),
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.data.key).toMatch(/^\d+\/[0-9a-f-]{36}\.(png|jpg|webp)$/);
+      expect(res.data.key.endsWith(`.${extension}`)).toBe(true);
+      expect(res.data.publicUrl).toBe(`${publicBase}/${res.data.key}`);
+      const uploadUrl = new URL(res.data.url);
+      expect(uploadUrl.origin).toBe(defaultBase);
+      expect(uploadUrl.pathname).toBe(`/${res.data.key}`);
+      expect(uploadUrl.searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host');
+      keys.add(res.data.key);
+    }
+    expect(keys.size).toBe(4);
+  });
+
+  it('GET /users/preSignedUrl — leaves the checksum unset for a body supplied by the browser', async () => {
     const res = await http.get(`${API_URL}/users/preSignedUrl`, {
-      headers: { Authorization: `Bearer ${userToken}` },
+      params: { contentType: 'image/png' },
+      headers: auth(userToken),
     });
 
     expect(res.status).toBe(200);
-    expect(res.data).toHaveProperty('url');
-    expect(typeof res.data.url).toBe('string');
-    expect(res.data.url).toContain('amazonaws.com');
-    expect(res.data.url).toContain('decentralized-fiverr-jp');
+    const search = new URL(res.data.url).searchParams;
+    expect(search.get('X-Amz-SignedHeaders')).toBe('content-type;host');
+    expect([...search.keys()].filter((key) => key.toLowerCase().includes('checksum'))).toEqual([]);
+  });
+
+  it('GET /users/preSignedUrl — rejects unsupported or missing content types with 411', async () => {
+    for (const params of [{ contentType: 'image/gif' }, { contentType: 'image/JPEG' }, {}]) {
+      const res = await http.get(`${API_URL}/users/preSignedUrl`, {
+        params,
+        headers: auth(userToken),
+      });
+      expect(res.status).toBe(411);
+    }
   });
 
   it('GET /users/preSignedUrl — no auth header: returns 401', async () => {
@@ -92,7 +132,7 @@ describe('Users API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Select best thumbnail',
-        signature: `sig_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/thumb1.jpg' },
           { imageUrl: 'https://example.com/thumb2.jpg' },
@@ -112,7 +152,7 @@ describe('Users API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Select best of 3',
-        signature: `sig3_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/opt1.jpg' },
           { imageUrl: 'https://example.com/opt2.jpg' },
@@ -130,7 +170,7 @@ describe('Users API — End-to-End', () => {
     const res = await http.post(
       `${API_URL}/users/task`,
       {
-        signature: `sig_default_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/a.jpg' },
           { imageUrl: 'https://example.com/b.jpg' },
@@ -224,23 +264,91 @@ describe('Users API — End-to-End', () => {
     expect(res.status).toBe(403);
   });
 
+  // ─── 3b. LIST TASKS ─────────────────────────────────────────────────────────
+
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const validBody = () => ({
+    title: 'List test task',
+    signature: crypto.randomUUID(),
+    options: [
+      { imageUrl: 'https://example.com/thumb1.jpg' },
+      { imageUrl: 'https://example.com/thumb2.jpg' },
+    ],
+  });
+  const createTask = async (token: string, extra: Record<string, unknown> = {}): Promise<number> => {
+    const res = await http.post(`${API_URL}/users/task`, { ...validBody(), ...extra }, { headers: auth(token) });
+    expect(res.status).toBe(200);
+    return res.data.id;
+  };
+
+  it('POST /users/task — custom budget and max votes set reward_per_vote', async () => {
+    const id = await createTask(userToken, { totalBudgetSol: 0.5, maxSubmissions: 10 });
+    const res = await http.get(`${API_URL}/users/task`, { params: { taskId: id }, headers: auth(userToken) });
+    expect(res.data).toMatchObject({ amount: '500000000', maxSubmissions: 10 });
+  });
+
+  it('POST /users/task — fractional budgets are rounded, not truncated by float error', async () => {
+    // 0.3 * 1e9 === 300000000.00000006 and 0.29 * 1e9 === 290000000 - epsilon-prone; exact lamports required
+    for (const [sol, lamports] of [[0.1, '100000000'], [0.3, '300000000'], [0.29, '290000000'], [1.001, '1001000000']] as const) {
+      const id = await createTask(userToken, { totalBudgetSol: sol, maxSubmissions: 1 });
+      const res = await http.get(`${API_URL}/users/task`, { params: { taskId: id }, headers: auth(userToken) });
+      expect(res.data.amount).toBe(lamports);
+    }
+  });
+
+  it('POST /users/task — out-of-range vote limit or budget: 411', async () => {
+    for (const extra of [{ maxSubmissions: 0 }, { maxSubmissions: 1001 }, { totalBudgetSol: 0.0009 }, { totalBudgetSol: 100.1 }]) {
+      const res = await http.post(`${API_URL}/users/task`, { ...validBody(), ...extra }, { headers: auth(userToken) });
+      expect(res.status).toBe(411);
+    }
+  });
+
+  it('GET /users/tasks — returns only the caller\'s tasks, newest first', async () => {
+    const other = await signupUser();
+    const foreign = await createTask(other.token);
+    const first = await createTask(userToken);
+    const second = await createTask(userToken);
+    const res = await http.get(`${API_URL}/users/tasks`, { headers: auth(userToken) });
+    expect(res.status).toBe(200);
+    const ids = res.data.tasks.map((t: { id: number }) => t.id);
+    expect(ids.slice(0, 2)).toEqual([second, first]);
+    expect(ids).not.toContain(foreign);
+    const mine = await Promise.all(ids.map((id: number) =>
+      http.get(`${API_URL}/users/task`, { params: { taskId: id }, headers: auth(userToken) })));
+    expect(mine.every((r) => r.status === 200)).toBe(true);
+    expect(res.data.tasks[0]).toEqual({ id: second, title: expect.any(String), status: 'ACTIVE', submissionCount: 0, maxSubmissions: 100, amount: '1000000000' });
+  });
+
+  it('GET /users/tasks — no auth header: returns 401', async () => {
+    expect((await http.get(`${API_URL}/users/tasks`)).status).toBe(401);
+  });
+
+  it('GET /users/tasks — role isolation: worker token returns 403 Invalid or expired token', async () => {
+    const worker = await signupWorker();
+    const res = await http.get(`${API_URL}/users/tasks`, { headers: auth(worker.token) });
+    expect(res.status).toBe(403);
+    expect(res.data.message).toBe('Invalid or expired token.');
+    expect(res.data).not.toHaveProperty('tasks');
+  });
+
   // ─── 4. GET TASK ────────────────────────────────────────────────────────────
 
-  it('GET /users/task?taskId=N — happy path: returns task and options array', async () => {
+  it('GET /users/task — returns counts, status and totals; zero votes gives voteCount 0 for every option', async () => {
+    const taskId = createdTaskId;
     const res = await http.get(`${API_URL}/users/task`, {
-      params: { taskId: createdTaskId },
+      params: { taskId },
       headers: { Authorization: `Bearer ${userToken}` },
     });
-
     expect(res.status).toBe(200);
-    expect(Number(res.data.taskId)).toBe(createdTaskId);
-    expect(Array.isArray(res.data.options)).toBe(true);
-    expect(res.data.options.length).toBeGreaterThanOrEqual(2);
-    res.data.options.forEach((opt: any) => {
-      expect(opt).toHaveProperty('id');
-      expect(opt).toHaveProperty('image_url');
-      expect(opt).toHaveProperty('submissions');
+    expect(res.data).toMatchObject({
+      taskId, title: expect.any(String), status: 'ACTIVE',
+      submissionCount: 0, maxSubmissions: 100, amount: '1000000000', totalVotes: 0,
     });
+    expect(res.data.options).toHaveLength(2);
+    for (const option of res.data.options) {
+      expect(option).toEqual({ id: expect.any(Number), image_url: expect.any(String), task_id: taskId, voteCount: 0 });
+      expect(option).not.toHaveProperty('submissions');
+    }
   });
 
   it('GET /users/task — ownership check: different user returns 403 Unauthorized', async () => {

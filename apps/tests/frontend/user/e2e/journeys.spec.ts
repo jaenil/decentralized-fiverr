@@ -34,6 +34,23 @@ test("wallet login signs the backend nonce, persists on refresh, and logs out", 
       await route.fulfill({ json: { token: "test-user-token" } });
       return true;
     }
+    if (url.pathname === "/v1/users/tasks") {
+      await route.fulfill({
+        json: {
+          tasks: [
+            {
+              id: 7,
+              title: "Thumbnail vote",
+              status: "ACTIVE",
+              submissionCount: 3,
+              maxSubmissions: 100,
+              amount: "1000000000",
+            },
+          ],
+        },
+      });
+      return true;
+    }
     return false;
   });
   await page.goto("/login");
@@ -43,6 +60,9 @@ test("wallet login signs the backend nonce, persists on refresh, and logs out", 
     .getByRole("button", { name: "Sign In with Wallet", exact: true })
     .click();
   await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(
+    page.getByRole("link", { name: /Thumbnail vote/ }),
+  ).toHaveAttribute("href", "/dashboard/task/7");
   expect(signed).toBe(true);
   expect(await page.evaluate(() => window.__signedMessages)).toEqual([
     "exact server nonce",
@@ -84,6 +104,7 @@ test("creates a task through uploads and refreshes results", async ({
 }) => {
   await installWallet(page, { seeded: true });
   await recordUploads(page);
+  const imageBase = "https://d3bjd59ge2rr0k.cloudfront.net";
   let presigned = 0,
     uploads = 0,
     created = 0,
@@ -93,10 +114,21 @@ test("creates a task through uploads and refreshes results", async ({
       url = new URL(request.url());
     if (url.origin === API)
       expect(request.headers().authorization).toBe("Bearer test-user-token");
-    if (url.pathname === "/v1/users/preSignedUrl") {
-      presigned++;
+    if (url.pathname === "/v1/config") {
       await route.fulfill({
-        json: { url: `https://uploads.example/${presigned}.png?sig=test` },
+        json: { paymentsMode: "simulated", treasuryAddress: null },
+      });
+      return true;
+    }
+    if (url.pathname === "/v1/users/preSignedUrl") {
+      expect(url.searchParams.get("contentType")).toBe("image/png");
+      const key = `7/${++presigned}.png`;
+      await route.fulfill({
+        json: {
+          url: `https://uploads.example/${key}?sig=test`,
+          key,
+          publicUrl: `${imageBase}/${key}`,
+        },
       });
       return true;
     }
@@ -117,7 +149,11 @@ test("creates a task through uploads and refreshes results", async ({
         title: "Thumbnail vote",
         signature: "manual-signature",
       });
-      expect(request.postDataJSON().options).toHaveLength(2);
+      const options: { imageUrl: string }[] = request.postDataJSON().options;
+      expect(options.map(({ imageUrl }) => imageUrl).sort()).toEqual([
+        `${imageBase}/7/1.png`,
+        `${imageBase}/7/2.png`,
+      ]);
       await route.fulfill({ json: { id: 7 } });
       return true;
     }
@@ -125,12 +161,18 @@ test("creates a task through uploads and refreshes results", async ({
       await route.fulfill({
         json: {
           taskId: 7,
+          title: "Thumbnail vote",
+          status: "ACTIVE",
+          submissionCount: votes,
+          maxSubmissions: 100,
+          amount: "1000000000",
+          totalVotes: votes,
           options: [
             {
               id: 1,
               task_id: 7,
-              image_url: "",
-              submissions: Array(votes).fill({ id: 1 }),
+              image_url: `${imageBase}/7/1.png`,
+              voteCount: votes,
             },
           ],
         },
@@ -151,6 +193,7 @@ test("creates a task through uploads and refreshes results", async ({
   await page.getByRole("button", { name: "Create Task", exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard\/task\/7$/);
   await expect(page.getByText("Total votes: 0")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Option 1" })).toBeVisible();
   expect(created).toBe(1);
   expect(await page.evaluate(() => Promise.all(window.__uploadBodies))).toEqual(
     [Array.from(PNG), Array.from(PNG)],
@@ -212,6 +255,10 @@ test("a second open tab does not erase a successful wallet login", async ({
     }
     if (path === "/v1/users/signup") {
       await route.fulfill({ json: { token: "two-tab-token" } });
+      return true;
+    }
+    if (path === "/v1/users/tasks") {
+      await route.fulfill({ json: { tasks: [] } });
       return true;
     }
     return false;

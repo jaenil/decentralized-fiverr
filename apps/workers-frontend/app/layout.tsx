@@ -1,4 +1,4 @@
-import { WorkerAuthProvider } from "@/contexts/WorkerAuthContext";
+import Providers from "@/components/Providers";
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
 import "./globals.css";
@@ -19,7 +19,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={geist.variable}>
       <body className="min-h-screen flex flex-col bg-zinc-950 text-white antialiased">
-        <WorkerAuthProvider>{children}</WorkerAuthProvider>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

@@ -1,10 +1,12 @@
 import axios from "axios";
 import type {
+  AppConfigResponse,
   AuthResponse,
   PreSignedUrlResponse,
   CreateTaskPayload,
   CreateTaskResponse,
   TaskResultsResponse,
+  TaskListResponse,
 } from "@repo/types";
 
 // ─── Axios instance ────────────────────────────────────────────────────────
@@ -30,6 +32,15 @@ apiClient.interceptors.request.use((config) => {
 
 // ─── Endpoints ────────────────────────────────────────────────────────────
 
+export async function getConfig(
+  signal?: AbortSignal,
+): Promise<AppConfigResponse> {
+  const { data } = await apiClient.get<AppConfigResponse>("/v1/config", {
+    signal,
+  });
+  return data;
+}
+
 /** GET /v1/users/nonce — get a unique nonce to sign for authentication */
 export async function getNonce(): Promise<string> {
   const { data } = await apiClient.get<{ nonce: string }>("/v1/users/nonce");
@@ -54,11 +65,12 @@ export async function signup(
 
 /** GET /v1/users/preSignedUrl — get a pre-signed S3 upload URL */
 export async function getPreSignedUrl(
+  contentType: string,
   signal?: AbortSignal,
 ): Promise<PreSignedUrlResponse> {
   const { data } = await apiClient.get<PreSignedUrlResponse>(
     "/v1/users/preSignedUrl",
-    { signal },
+    { params: { contentType }, signal },
   );
   return data;
 }
@@ -92,30 +104,20 @@ export async function createTask(
   return data;
 }
 
-export interface TaskResultsWire {
-  taskId: number;
-  options: Array<{
-    id: number;
-    image_url: string;
-    task_id: number;
-    submissions: unknown[];
-  }>;
-}
-
 /** GET /v1/users/task?taskId=n — fetch task results */
 export async function getTaskResults(
   taskId: number,
 ): Promise<TaskResultsResponse> {
-  const { data } = await apiClient.get<TaskResultsWire>(`/v1/users/task`, {
+  const { data } = await apiClient.get<TaskResultsResponse>(`/v1/users/task`, {
     params: { taskId },
   });
-  return {
-    ...data,
-    options: data.options.map((option) => ({
-      ...option,
-      submissionCount: option.submissions.length,
-    })),
-  };
+  return data;
+}
+
+/** GET /v1/users/tasks — list the caller's tasks, newest first */
+export async function listTasks(): Promise<TaskListResponse> {
+  const { data } = await apiClient.get<TaskListResponse>("/v1/users/tasks");
+  return data;
 }
 
 // Ownership errors also use 403; expire only recognized authentication failures.

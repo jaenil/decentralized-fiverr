@@ -26,7 +26,10 @@ const env = {
   AWS_SECRET_ACCESS_KEY: "isolated-test-secret",
   AWS_REGION: "ap-south-1",
   AWS_EC2_METADATA_DISABLED: "true",
+  PAYMENTS_MODE: "simulated",
 };
+delete env.SOLANA_RPC_URL;
+delete env.TREASURY_WALLET_SECRET_KEY;
 function run(command, args, cwd = root) {
   const result = spawnSync(command, args, { cwd, env, stdio: "inherit" });
   if (result.error) throw result.error;

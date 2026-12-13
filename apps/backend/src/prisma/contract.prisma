@@ -10,7 +10,9 @@ model Worker {
   address        String       @unique
   pending_amount BigInt       @default(0) //for amount owed to the worker
   locked_amount  BigInt       @default(0)
+  paid_amount    BigInt       @default(0)
   submissions    Submission[]
+  payouts        Payouts[]
 }
 
 model Task {
@@ -19,7 +21,8 @@ model Task {
 
   user_id          Int
   user             User         @relation(fields: [user_id], references: [id])
-  signature        String
+  signature        String       @unique
+  funding_mode     PaymentsMode @default(SIMULATED)
   amount           BigInt
   reward_per_vote  BigInt       @default(10000000)
   max_submissions  Int          @default(100)
@@ -54,11 +57,20 @@ model Submission {
 }
 
 model Payouts {
-  id        Int        @id @default(autoincrement())
-  worker_id Int
-  status    TrxnStatus
-  amount    BigInt
-  signature String
+  id                      Int          @id @default(autoincrement())
+  worker_id               Int
+  worker                  Worker       @relation(fields: [worker_id], references: [id])
+  status                  TrxnStatus
+  amount                  BigInt
+  mode                    PaymentsMode @default(SIMULATED)
+  signature               String?
+  last_valid_block_height BigInt?
+  failure_reason          String?
+}
+
+enum PaymentsMode {
+  SIMULATED
+  SOLANA
 }
 
 enum TrxnStatus {

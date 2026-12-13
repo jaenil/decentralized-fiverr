@@ -1,0 +1,60 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned npm
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --global npm@11.17.0
+          test "$(npm --version)" = "11.17.0"
+      - run: npm ci --legacy-peer-deps --ignore-scripts
+      - run: npm exec -w tests -- playwright install --with-deps chromium firefox webkit
+      - run: npm run lint -w user-frontend && npm run lint -w workers-frontend
+      - run: npm run typecheck -w user-frontend && npm run typecheck -w workers-frontend && npm run typecheck:frontend -w tests
+      - run: npm run test:frontend:user -w tests && npm run test:frontend:worker -w tests
+      - run: npm run build -w user-frontend && npm run build -w workers-frontend
+      - run: npm run test:e2e:user -w tests && npm run test:e2e:worker -w tests
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: frontend-browser-failures
+          path: |
+            apps/tests/test-results/
+            apps/tests/playwright-report/
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pinned npm
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --global npm@11.17.0
+          test "$(npm --version)" = "11.17.0"
+      - run: npm ci --legacy-peer-deps --ignore-scripts
+      - run: npm run check-types -w backend
+      - name: Locate PostgreSQL 16
+        run: |
+          PG_BIN=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$PG_BIN/initdb" || ! -x "$PG_BIN/pg_ctl" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+          test -x "$PG_BIN/initdb"
+          test -x "$PG_BIN/pg_ctl"
+          echo "PG_BIN=$PG_BIN" >> "$GITHUB_ENV"
+      - run: npm run test:backend:isolated -w tests

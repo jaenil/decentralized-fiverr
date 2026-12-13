@@ -17,3 +17,16 @@ export function imageValidation(files: File[]): string | null {
     return "Each image must be 5 MiB or smaller.";
   return null;
 }
+
+export function parseBudgetSol(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) return null;
+  const sol = Number(trimmed);
+  return sol >= 0.001 && sol <= 100 ? sol : null;
+}
+export function parseMaxVotes(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const votes = Number(trimmed);
+  return votes >= 1 && votes <= 1000 ? votes : null;
+}

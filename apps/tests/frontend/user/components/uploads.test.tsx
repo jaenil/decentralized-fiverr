@@ -9,15 +9,22 @@ import {
 import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import ImageUploader from "@/components/ImageUploader";
+import CreateTaskPage from "@/app/(root)/dashboard/create/page";
 import { useTasks } from "@/hooks/useTasks";
 const api = vi.hoisted(() => ({
+  getConfig: vi.fn(),
   getPreSignedUrl: vi.fn(),
   uploadToS3: vi.fn(),
   createTask: vi.fn(),
   getTaskResults: vi.fn(),
 }));
 vi.mock("@/lib/api", () => api);
+vi.mock("@solana/wallet-adapter-react", () => ({
+  useWallet: () => ({ publicKey: null }),
+  useConnection: () => ({ connection: {} }),
+}));
 vi.mock("next/image", () => ({ default: () => null }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 const file = (name = "a.png", type = "image/png") =>
   new File(["image"], name, { type });
 function Uploader() {
@@ -25,6 +32,10 @@ function Uploader() {
   return <ImageUploader files={files} onChange={setFiles} />;
 }
 beforeEach(() => {
+  api.getConfig.mockResolvedValue({
+    paymentsMode: "simulated",
+    treasuryAddress: null,
+  });
   Object.defineProperty(URL, "createObjectURL", {
     configurable: true,
     value: vi.fn(() => "blob:preview"),
@@ -34,7 +45,9 @@ beforeEach(() => {
     value: vi.fn(),
   });
   api.getPreSignedUrl.mockResolvedValue({
-    url: "https://uploads.example/a.png?signature=test",
+    url: "https://uploads.example/7/a.png?signature=test",
+    key: "7/a.png",
+    publicUrl: "https://cdn.example.test/7/a.png",
   });
   api.uploadToS3.mockResolvedValue(undefined);
   api.createTask.mockResolvedValue({ id: 7 });
@@ -132,13 +145,17 @@ it("can retry after a failed upload and keeps uploaded URLs in the create payloa
   await act(async () => {
     expect(await result.current.submitTask(payload)).toBe(7);
   });
+  expect(api.getPreSignedUrl).toHaveBeenCalledWith(
+    "image/png",
+    expect.any(AbortSignal),
+  );
   expect(api.createTask).toHaveBeenCalledWith(
     {
       title: "Task",
       signature: "sig",
       options: [
-        { imageUrl: "https://uploads.example/a.png" },
-        { imageUrl: "https://uploads.example/a.png" },
+        { imageUrl: "https://cdn.example.test/7/a.png" },
+        { imageUrl: "https://cdn.example.test/7/a.png" },
       ],
     },
     expect.any(AbortSignal),
@@ -190,3 +207,63 @@ it("does not create under a different login after uploads finish", async () => {
   });
   expect(api.createTask).not.toHaveBeenCalled();
 });
+const fillCreateForm = async (budget: string, votes: string) => {
+  fireEvent.change(
+    await screen.findByLabelText("Solana Transaction Signature"),
+    {
+      target: { value: "sig" },
+    },
+  );
+  fireEvent.change(screen.getByLabelText("Thumbnail options"), {
+    target: { files: [file(), file("b.png")] },
+  });
+  fireEvent.change(screen.getByLabelText("Budget (SOL)"), {
+    target: { value: budget },
+  });
+  fireEvent.change(screen.getByLabelText("Number of votes"), {
+    target: { value: votes },
+  });
+};
+it("create page defaults to 1 SOL and 100 votes", async () => {
+  render(<CreateTaskPage />);
+  expect(await screen.findByLabelText("Budget (SOL)")).toHaveValue("1");
+  expect(
+    screen.getByText(/Local testing: any unique text works/),
+  ).toBeVisible();
+  expect(screen.getByLabelText("Number of votes")).toHaveValue("100");
+});
+it("create page forwards the edited budget and vote limit", async () => {
+  render(<CreateTaskPage />);
+  await fillCreateForm("0.5", "25");
+  fireEvent.click(screen.getByRole("button", { name: "Create Task" }));
+  await waitFor(() => expect(api.createTask).toHaveBeenCalledTimes(1));
+  expect(api.createTask).toHaveBeenCalledWith(
+    expect.objectContaining({ maxSubmissions: 25, totalBudgetSol: 0.5 }),
+    expect.any(AbortSignal),
+  );
+});
+it.each(["abc", "0", "100.1"])(
+  "create page rejects invalid budget %s without creating a task",
+  async (budget) => {
+    render(<CreateTaskPage />);
+    await fillCreateForm(budget, "25");
+    fireEvent.click(screen.getByRole("button", { name: "Create Task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter a budget between 0.001 and 100 SOL.",
+    );
+    expect(api.createTask).not.toHaveBeenCalled();
+    expect(api.getPreSignedUrl).not.toHaveBeenCalled();
+  },
+);
+it.each(["0", "1001", "2.5", ""])(
+  "create page rejects invalid vote count %s",
+  async (votes) => {
+    render(<CreateTaskPage />);
+    await fillCreateForm("1", votes);
+    fireEvent.click(screen.getByRole("button", { name: "Create Task" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Enter a whole number of votes between 1 and 1000.",
+    );
+    expect(api.createTask).not.toHaveBeenCalled();
+  },
+);

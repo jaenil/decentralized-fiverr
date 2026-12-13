@@ -13,15 +13,13 @@ vi.mock("@/lib/api", () => ({ getTaskResults: mocks.get }));
 vi.mock("next/image", () => ({ default: () => null }));
 const result = (count = 0) => ({
   taskId: 7,
-  options: [
-    {
-      id: 1,
-      task_id: 7,
-      image_url: "",
-      submissions: Array(count).fill({}),
-      submissionCount: count,
-    },
-  ],
+  title: "Pick the best thumbnail",
+  status: "ACTIVE" as const,
+  submissionCount: count,
+  maxSubmissions: 100,
+  amount: "1000000000",
+  totalVotes: count,
+  options: [{ id: 1, task_id: 7, image_url: "", voteCount: count }],
 });
 beforeEach(() => {
   mocks.params.taskId = "7";
@@ -39,6 +37,12 @@ it("refreshes results and preserves them on refresh failure", async () => {
     "Network unavailable",
   );
   expect(screen.getByText("Total votes: 3")).toBeVisible();
+});
+it("shows title, status badge and submission counter", async () => {
+  render(<Results />);
+  expect(await screen.findByText("Pick the best thumbnail")).toBeVisible();
+  expect(screen.getByText("Active")).toBeVisible();
+  expect(screen.getByText("0 / 100 votes")).toBeVisible();
 });
 it("rejects malformed task IDs without requesting results", async () => {
   mocks.params.taskId = "1.5";

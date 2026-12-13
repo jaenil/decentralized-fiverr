@@ -8,6 +8,8 @@ export interface AuthResponse {
 
 export interface PreSignedUrlResponse {
   url: string;
+  key: string;
+  publicUrl: string;
 }
 
 // ─── Task ─────────────────────────────────────────────────────────────────
@@ -16,25 +18,53 @@ export interface CreateTaskPayload {
   title?: string;
   signature: string;
   options: { imageUrl: string }[];
+  maxSubmissions?: number;
+  totalBudgetSol?: number;
+}
+
+export interface AppConfigResponse {
+  paymentsMode: "simulated" | "solana";
+  treasuryAddress: string | null;
 }
 
 export interface CreateTaskResponse {
   id: number;
+  alreadyCreated: boolean;
 }
 
-export interface OptionWithSubmissions {
+export type TaskStatus = "ACTIVE" | "COMPLETED" | "EXHAUSTED";
+
+export interface OptionResult {
   id: number;
   image_url: string;
   task_id: number;
-  submissions: unknown[];     // raw rows from backend
-  submissionCount: number;   // derived on the client from submissions.length
+  voteCount: number;
 }
-
-export type SubmissionCount = OptionWithSubmissions;
 
 export interface TaskResultsResponse {
   taskId: number;
-  options: OptionWithSubmissions[];
+  title: string;
+  status: TaskStatus;
+  submissionCount: number;
+  maxSubmissions: number;
+  /** lamports as string */
+  amount: string;
+  totalVotes: number;
+  options: OptionResult[];
+}
+
+export interface TaskSummary {
+  id: number;
+  title: string;
+  status: TaskStatus;
+  submissionCount: number;
+  maxSubmissions: number;
+  /** lamports as string */
+  amount: string;
+}
+
+export interface TaskListResponse {
+  tasks: TaskSummary[];
 }
 
 // ─── Worker API types ──────────────────────────────────────────────────────
@@ -81,21 +111,28 @@ export interface SubmissionResponse {
 
 /**
  * Balance shape from GET /balance.
- * Both fields are Postgres bigints transmitted as strings over JSON.
+ * All fields are Postgres bigints transmitted as strings over JSON.
  */
 export interface WorkerBalanceResponse {
   /** Earned but not yet paid out. Wire type: string. */
   pendingAmount: string;
   /** Currently being processed in a payout. Wire type: string. */
   lockedAmount: string;
+  /** Lifetime confirmed payouts, in lamports. */
+  paidAmount: string;
 }
 
-export interface PayoutResponse {
-  message: string;
-  /** Lamport amount as string. Use lamportsToSol() to display. */
+export type PayoutStatus = "PROCESSING" | "DONE" | "FAILED";
+
+export interface PayoutRecord {
+  id: number;
+  status: PayoutStatus;
   amount: string;
-  signature: string;
+  signature: string | null;
+  failureReason: string | null;
 }
 
-// ─── (Future) Web3 / Solana types go here ─────────────────────────────────
-
+export type PayoutResponse = PayoutRecord;
+export interface PayoutListResponse {
+  payouts: PayoutRecord[];
+}

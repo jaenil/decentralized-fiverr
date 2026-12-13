@@ -6,13 +6,14 @@ import { useBalance } from "@/contexts/BalanceContext";
 import TaskCard from "@/components/TaskCard";
 import TaskImage from "@/components/TaskImage";
 import Spinner from "@/components/Spinner";
+import PayoutHistory from "@/components/PayoutHistory";
 
 export default function TaskPage() {
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
   const {
     pendingSol,
     lockedSol,
-    rawPendingLamports,
+    canPayout,
     loadingBalance,
     payingOut,
     payoutMsg,
@@ -72,26 +73,19 @@ export default function TaskPage() {
           </p>
         </div>
 
-        <div className="flex-none bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col justify-between min-w-[180px]">
+        <div className="flex-none bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col justify-between sm:w-56">
           <p className="text-zinc-400 text-sm mb-2">Payout</p>
           <button
             onClick={payout}
-            disabled={
-              payingOut ||
-              loadingBalance ||
-              Boolean(balanceError) ||
-              rawPendingLamports <= 0n /* raw bigint check (fixes issue #6) */
-            }
+            disabled={!canPayout}
             className="px-5 py-2 bg-violet-600 hover:bg-violet-500 disabled:opacity-40
                        disabled:cursor-not-allowed rounded-lg text-white font-semibold text-sm transition"
           >
             {payingOut ? "Processing…" : "Withdraw SOL"}
           </button>
-          {payoutMsg && (
-            <p role="status" className="text-xs text-zinc-400 mt-2 break-all">
-              {payoutMsg}
-            </p>
-          )}
+          <p role="status" className="mt-2 text-xs text-zinc-400 break-words empty:mt-0">
+            {payoutMsg}
+          </p>
         </div>
       </div>
 
@@ -172,6 +166,7 @@ export default function TaskPage() {
           <TaskCard task={task} submitting={submitting} onVote={submit} />
         )}
       </div>
+      <PayoutHistory />
     </div>
   );
 }

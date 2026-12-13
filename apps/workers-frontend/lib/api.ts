@@ -5,6 +5,7 @@ import type {
   SubmissionResponse,
   WorkerBalanceResponse,
   PayoutResponse,
+  PayoutListResponse,
 } from "@repo/types";
 
 export type { WorkerTask, TaskOption } from "@repo/types";
@@ -32,19 +33,14 @@ export async function getWorkerNonce(): Promise<string> {
 }
 
 /** POST /v1/workers/signup */
-export async function workerSignup(
-  walletId: string,
-  nonce?: string,
-  signature?: string,
-): Promise<WorkerSignupResponse> {
+export async function workerSignup(payload: {
+  address: string;
+  nonce: string;
+  signature: string;
+}): Promise<WorkerSignupResponse> {
   const { data } = await apiClient.post<WorkerSignupResponse>(
     "/v1/workers/signup",
-    {
-      walletId,
-      address: walletId,
-      nonce,
-      signature,
-    },
+    payload,
   );
   return data;
 }
@@ -77,6 +73,12 @@ export async function getBalance(): Promise<WorkerBalanceResponse> {
   const { data } = await apiClient.get<WorkerBalanceResponse>(
     "/v1/workers/balance",
   );
+  return data;
+}
+
+/** GET /v1/workers/payouts */
+export async function listPayouts(): Promise<PayoutListResponse> {
+  const { data } = await apiClient.get<PayoutListResponse>("/v1/workers/payouts");
   return data;
 }
 

@@ -8,8 +8,13 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useWorkerAuth } from "@/hooks/useWorkerAuth";
-const signup = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/api", () => ({ workerSignup: signup }));
+const { signup, getNonce, useWalletMock } = vi.hoisted(() => ({
+  signup: vi.fn(),
+  getNonce: vi.fn(),
+  useWalletMock: vi.fn(),
+}));
+vi.mock("@/lib/api", () => ({ workerSignup: signup, getWorkerNonce: getNonce }));
+vi.mock("@solana/wallet-adapter-react", () => ({ useWallet: useWalletMock }));
 function Consumer({ name }: { name: string }) {
   const auth = useWorkerAuth();
   return (
@@ -17,13 +22,20 @@ function Consumer({ name }: { name: string }) {
       <output aria-label={name}>
         {auth.isLoggedIn ? "signed in" : "signed out"}
       </output>
-      <button onClick={() => auth.login("worker-A")}>Login {name}</button>
+      <button onClick={() => auth.login()}>Login {name}</button>
       <button onClick={auth.logout}>Logout {name}</button>
       {auth.error && <p role="alert">{auth.error}</p>}
     </section>
   );
 }
 beforeEach(() => {
+  useWalletMock.mockReturnValue({
+    connected: true,
+    publicKey: { toBase58: () => "worker-A" },
+    signMessage: vi.fn(async () => new Uint8Array(64).fill(7)),
+    disconnect: vi.fn(),
+  });
+  getNonce.mockResolvedValue("nonce-1");
   signup.mockResolvedValue({ token: "worker-token" });
 });
 it("shares address login and logout", async () => {
@@ -37,7 +49,11 @@ it("shares address login and logout", async () => {
   await waitFor(() =>
     expect(screen.getByLabelText("two")).toHaveTextContent("signed in"),
   );
-  expect(signup).toHaveBeenCalledWith("worker-A");
+  expect(signup).toHaveBeenCalledWith({
+    address: "worker-A",
+    nonce: "nonce-1",
+    signature: expect.any(String),
+  });
   fireEvent.click(screen.getByText("Logout two"));
   expect(screen.getByLabelText("one")).toHaveTextContent("signed out");
 });
@@ -88,6 +104,8 @@ it("ignores duplicate login clicks while signup is pending", async () => {
   );
   fireEvent.click(screen.getByText("Login one"));
   fireEvent.click(screen.getByText("Login one"));
+  await waitFor(() => expect(signup).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 20));
   expect(signup).toHaveBeenCalledTimes(1);
 });
 it("clears all auth consumers on expiration", async () => {

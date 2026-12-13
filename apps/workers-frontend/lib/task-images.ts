@@ -1,38 +1,36 @@
-export const taskImageCdnHost =
-  process.env.NEXT_PUBLIC_CDN_HOSTNAME ?? "d3bjd59ge2rr0k.cloudfront.net";
-const bucketHost = "decentralized-fiverr-jp.s3.ap-south-1.amazonaws.com";
+const legacyBucketHost = "decentralized-fiverr-jp.s3.ap-south-1.amazonaws.com";
+const legacyCdnHost =
+  process.env.NEXT_PUBLIC_CDN_HOSTNAME?.trim().toLowerCase();
+const defaultImageHosts = `d3bjd59ge2rr0k.cloudfront.net,${legacyBucketHost}`;
+const hostnameLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const imageHosts = (process.env.NEXT_PUBLIC_IMAGE_HOSTS ?? defaultImageHosts)
+  .split(",")
+  .map((hostname) => hostname.trim().toLowerCase())
+  .filter(
+    (hostname) =>
+      hostname.length <= 253 &&
+      hostname.split(".").every((label) => hostnameLabel.test(label)),
+  );
 
-// Shared with next.config.ts so the UI accepts only configured remote hosts.
-export const taskImagePatterns = [
-  {
-    protocol: "https" as const,
-    hostname: taskImageCdnHost,
-    port: "",
-    pathname: "/**",
-  },
-  {
-    protocol: "https" as const,
-    hostname: bucketHost,
-    port: "",
-    pathname: "/**",
-  },
-];
+export const taskImagePatterns = imageHosts.map((hostname) => ({
+  protocol: "https" as const,
+  hostname,
+  port: "",
+  pathname: "/**",
+}));
 
 export function taskImageSource(source: string): string | null {
-  if (!source) return null;
-  if (
-    source.startsWith("/") &&
-    !source.startsWith("//") &&
-    !source.includes("\\")
-  )
-    return source;
   try {
     const url = new URL(source);
     if (url.protocol !== "https:" || url.port || url.username || url.password)
       return null;
-    if (url.hostname === bucketHost)
-      return `https://${taskImageCdnHost}${url.pathname}`;
-    return url.hostname === taskImageCdnHost ? url.href : null;
+    if (
+      url.hostname === legacyBucketHost &&
+      legacyCdnHost &&
+      imageHosts.includes(legacyCdnHost)
+    )
+      return `https://${legacyCdnHost}${url.pathname}`;
+    return imageHosts.includes(url.hostname) ? source : null;
   } catch {
     return null;
   }

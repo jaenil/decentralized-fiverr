@@ -3,12 +3,40 @@ import axios from 'axios';
 import 'dotenv/config';
 import { createWallet, signedWorkerSignup, signupUser, signupWorker } from './helpers/auth';
 import bs58 from 'bs58';
+import { Client } from 'pg';
 
 const API_URL = process.env.API_URL || 'http://localhost:3000/v1';
 const http = axios.create({ validateStatus: () => true });
 
 const LAMPORTS_PER_SOL = 1_000_000_000;
 const EXPECTED_SUBMISSION_REWARD = Math.floor(0.01 * LAMPORTS_PER_SOL); // 10,000,000
+
+const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+const createTask = async (token: string): Promise<{ taskId: number }> => {
+  const res = await http.post(
+    `${API_URL}/users/task`,
+    {
+      title: 'Next-task determinism',
+      signature: crypto.randomUUID(),
+      options: [
+        { imageUrl: 'https://example.com/next-1.jpg' },
+        { imageUrl: 'https://example.com/next-2.jpg' },
+      ],
+    },
+    { headers: auth(token) },
+  );
+  if (res.status !== 200) throw new Error(`createTask failed: ${JSON.stringify(res.data)}`);
+  return { taskId: res.data.id };
+};
+
+// POST /workers/submission on the task's first option.
+const vote = (token: string, task: { id: number; options: { id: number }[] }) =>
+  http.post(
+    `${API_URL}/workers/submission`,
+    { taskId: task.id, optionId: task.options[0].id },
+    { headers: auth(token) },
+  );
 
 describe('Workers API — End-to-End', () => {
   let workerToken: string;
@@ -25,7 +53,7 @@ describe('Workers API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Worker Suite Seed Task',
-        signature: `seed_sig_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://seed.example.com/opt-1.jpg' },
           { imageUrl: 'https://seed.example.com/opt-2.jpg' },
@@ -212,15 +240,15 @@ describe('Workers API — End-to-End', () => {
     expect('nextTask' in res.data).toBe(true);
   });
 
-  it('POST /workers/submission — duplicate submission: returns 500 (DB unique violation)', async () => {
+  it('POST /workers/submission — duplicate submission: returns 409 Already voted', async () => {
     const res = await http.post(
       `${API_URL}/workers/submission`,
       { taskId: seededTaskId, optionId: seededOptionId },
       { headers: { Authorization: `Bearer ${workerToken}` } }
     );
 
-    expect(res.status).toBe(500);
-    expect(res.data.message).toBe('Failed to submit task');
+    expect(res.status).toBe(409);
+    expect(res.data).toEqual({ message: 'Already voted on this task' });
   });
 
   // ─── 5. BALANCE & PAYOUT LIFECYCLE ─────────────────────────────────────────
@@ -240,7 +268,7 @@ describe('Workers API — End-to-End', () => {
     expect(res.status).toBe(401);
   });
 
-  it('POST /workers/payout — happy path: moves pending into locked amount', async () => {
+  it('POST /workers/payout — happy path: settles the earned amount', async () => {
     const res = await http.post(
       `${API_URL}/workers/payout`,
       {},
@@ -248,30 +276,18 @@ describe('Workers API — End-to-End', () => {
     );
 
     expect(res.status).toBe(200);
-    expect(res.data.message).toBe('Payout initiated');
+    expect(res.data.status).toBe('DONE');
     expect(res.data.amount).toBe(EXPECTED_SUBMISSION_REWARD.toString());
     expect(res.data).toHaveProperty('signature');
   });
 
-  it('GET /workers/balance — after payout: pendingAmount = "0", lockedAmount = 10,000,000', async () => {
+  it('GET /workers/balance — after payout: paid amount includes the settled payout', async () => {
     const res = await http.get(`${API_URL}/workers/balance`, {
       headers: { Authorization: `Bearer ${workerToken}` },
     });
 
     expect(res.status).toBe(200);
-    expect(res.data.pendingAmount).toBe('0');
-    expect(res.data.lockedAmount).toBe(EXPECTED_SUBMISSION_REWARD.toString());
-  });
-
-  it('POST /workers/payout — when pending is 0: initiates payout with amount "0"', async () => {
-    const res = await http.post(
-      `${API_URL}/workers/payout`,
-      {},
-      { headers: { Authorization: `Bearer ${workerToken}` } }
-    );
-
-    expect(res.status).toBe(200);
-    expect(res.data.amount).toBe('0');
+    expect(res.data).toEqual({ pendingAmount: '0', lockedAmount: '0', paidAmount: EXPECTED_SUBMISSION_REWARD.toString() });
   });
 
   // ─── 6. MULTI-WORKER ISOLATION ─────────────────────────────────────────────
@@ -282,7 +298,7 @@ describe('Workers API — End-to-End', () => {
       `${API_URL}/users/task`,
       {
         title: 'Multi-worker Task',
-        signature: `multi_sig_${Date.now()}`,
+        signature: crypto.randomUUID(),
         options: [
           { imageUrl: 'https://example.com/multi-1.jpg' },
           { imageUrl: 'https://example.com/multi-2.jpg' },
@@ -316,5 +332,156 @@ describe('Workers API — End-to-End', () => {
     expect(resA.status).toBe(200);
     expect(resB.status).toBe(200);
     expect(resA.data.submissionId).not.toBe(resB.data.submissionId);
+  });
+
+  it('POST /workers/submission — reward follows the task budget: 0.5 SOL over 10 votes credits 50,000,000', async () => {
+    const user = await signupUser();
+    const taskRes = await http.post(
+      `${API_URL}/users/task`,
+      {
+        title: 'Custom budget task',
+        signature: crypto.randomUUID(),
+        totalBudgetSol: 0.5,
+        maxSubmissions: 10,
+        options: [
+          { imageUrl: 'https://example.com/budget-1.jpg' },
+          { imageUrl: 'https://example.com/budget-2.jpg' },
+        ],
+      },
+      { headers: { Authorization: `Bearer ${user.token}` } }
+    );
+    expect(taskRes.status).toBe(200);
+    const detailRes = await http.get(`${API_URL}/users/task`, {
+      params: { taskId: taskRes.data.id },
+      headers: { Authorization: `Bearer ${user.token}` },
+    });
+    const worker = await signupWorker();
+    const sub = await http.post(
+      `${API_URL}/workers/submission`,
+      { taskId: taskRes.data.id, optionId: detailRes.data.options[0].id },
+      { headers: { Authorization: `Bearer ${worker.token}` } }
+    );
+    expect(sub.status).toBe(200);
+    const balance = await http.get(`${API_URL}/workers/balance`, {
+      headers: { Authorization: `Bearer ${worker.token}` },
+    });
+    expect(balance.data.pendingAmount).toBe('50000000');
+  });
+
+  // ─── 7. NEXT TASK DETERMINISM ──────────────────────────────────────────────
+
+  it('GET /workers/nextTask — reading is repeatable and changes nothing', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    await createTask(user.token);
+    const before = await http.get(`${API_URL}/users/tasks`, { headers: auth(user.token) });
+    const reads = await Promise.all([1, 2, 3].map(() => http.get(`${API_URL}/workers/nextTask`, { headers: auth(worker.token) })));
+    expect(new Set(reads.map((r) => r.data.task.id)).size).toBe(1);
+    const after = await http.get(`${API_URL}/users/tasks`, { headers: auth(user.token) });
+    expect(after.data).toEqual(before.data);
+  });
+
+  it('GET /workers/nextTask — serves tasks oldest first and ends with 404', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    const a = await createTask(user.token);
+    const b = await createTask(user.token);
+    // Older tasks from other tests share the database, so assert ordering, not absolute ids.
+    const seen: number[] = [];
+    for (;;) {
+      const res = await http.get(`${API_URL}/workers/nextTask`, { headers: auth(worker.token) });
+      if (res.status === 404) break;
+      expect(res.status).toBe(200);
+      if (seen.length) expect(res.data.task.id).toBeGreaterThan(seen[seen.length - 1]);
+      seen.push(res.data.task.id);
+      await vote(worker.token, res.data.task);
+    }
+    expect(seen).toContain(a.taskId);
+    expect(seen).toContain(b.taskId);
+    expect(seen.indexOf(a.taskId)).toBeLessThan(seen.indexOf(b.taskId));
+    // Nothing was mutated by reading: the owner's tasks are still ACTIVE with exactly one vote each.
+    const list = await http.get(`${API_URL}/users/tasks`, { headers: auth(user.token) });
+    for (const t of list.data.tasks) expect(t).toMatchObject({ status: 'ACTIVE', submissionCount: 1 });
+  });
+
+  it('GET /workers/nextTask — skips an at-cap task without serving or mutating it', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    const capped = await http.post(
+      `${API_URL}/users/task`,
+      {
+        title: 'At-cap task',
+        signature: crypto.randomUUID(),
+        maxSubmissions: 1,
+        options: [{ imageUrl: 'https://example.com/cap-1.jpg' }, { imageUrl: 'https://example.com/cap-2.jpg' }],
+      },
+      { headers: auth(user.token) },
+    );
+    expect(capped.status).toBe(200);
+    const cappedId: number = capped.data.id;
+    const later = await createTask(user.token);
+
+    const pg = new Client({ connectionString: process.env.DATABASE_URL });
+    await pg.connect();
+    try {
+      // Inconsistent row on purpose: counter at the cap, but still ACTIVE and not done.
+      await pg.query('UPDATE "Task" SET submission_count = max_submissions WHERE id = $1', [cappedId]);
+      const snapshot = async () =>
+        (await pg.query('SELECT done, status::text AS status, submission_count, max_submissions FROM "Task" WHERE id = $1', [cappedId])).rows[0];
+      const seeded = await snapshot();
+      expect(seeded).toMatchObject({ done: false, status: 'ACTIVE' });
+
+      const seen: number[] = [];
+      for (;;) {
+        const res = await http.get(`${API_URL}/workers/nextTask`, { headers: auth(worker.token) });
+        if (res.status === 404) break;
+        expect(res.status).toBe(200);
+        seen.push(res.data.task.id);
+        expect((await vote(worker.token, res.data.task)).status).toBe(200);
+      }
+      expect(seen).toContain(later.taskId);
+      expect(seen).not.toContain(cappedId);
+      expect(await snapshot()).toEqual(seeded);
+    } finally {
+      await pg.end();
+    }
+  });
+  it('POST /workers/submission — at-cap task still ACTIVE: returns 400 and heals it to COMPLETED', async () => {
+    const user = await signupUser();
+    const worker = await signupWorker();
+    const created = await http.post(
+      `${API_URL}/users/task`,
+      {
+        title: 'At-cap heal task',
+        signature: crypto.randomUUID(),
+        maxSubmissions: 2,
+        options: [{ imageUrl: 'https://example.com/heal-1.jpg' }, { imageUrl: 'https://example.com/heal-2.jpg' }],
+      },
+      { headers: auth(user.token) },
+    );
+    expect(created.status).toBe(200);
+    const taskId: number = created.data.id;
+    const detail = await http.get(`${API_URL}/users/task`, { params: { taskId }, headers: auth(user.token) });
+    const optionId: number = detail.data.options[0].id;
+
+    const pg = new Client({ connectionString: process.env.DATABASE_URL });
+    await pg.connect();
+    try {
+      // Inconsistent legacy row on purpose: counter at the cap, but still ACTIVE and not done.
+      await pg.query('UPDATE "Task" SET submission_count = max_submissions WHERE id = $1', [taskId]);
+      const snapshot = async () =>
+        (await pg.query('SELECT done, status::text AS status, submission_count FROM "Task" WHERE id = $1', [taskId])).rows[0];
+      expect(await snapshot()).toEqual({ done: false, status: 'ACTIVE', submission_count: 2 });
+
+      const res = await http.post(`${API_URL}/workers/submission`, { taskId, optionId }, { headers: auth(worker.token) });
+      expect(res.status).toBe(400);
+      expect(res.data).toEqual({ message: 'Task already completed' });
+
+      expect(await snapshot()).toEqual({ done: true, status: 'COMPLETED', submission_count: 2 });
+      const balance = await http.get(`${API_URL}/workers/balance`, { headers: auth(worker.token) });
+      expect(balance.data.pendingAmount).toBe('0');
+    } finally {
+      await pg.end();
+    }
   });
 });
