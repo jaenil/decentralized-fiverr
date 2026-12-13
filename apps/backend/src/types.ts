@@ -1,5 +1,9 @@
 import z from "zod";
 
+export const preSignedUrlQuery = z.object({
+    contentType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+});
+
 export const createTaskInput = z.object({
     options: z.array(z.object({
         imageUrl: z.string()

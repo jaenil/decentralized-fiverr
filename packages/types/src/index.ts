@@ -8,6 +8,8 @@ export interface AuthResponse {
 
 export interface PreSignedUrlResponse {
   url: string;
+  key: string;
+  publicUrl: string;
 }
 
 // ─── Task ─────────────────────────────────────────────────────────────────

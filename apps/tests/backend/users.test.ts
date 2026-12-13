@@ -45,16 +45,44 @@ describe('Users API — End-to-End', () => {
 
   // ─── 2. PRESIGNED URL ───────────────────────────────────────────────────────
 
-  it('GET /users/preSignedUrl — happy path: returns an S3 upload URL', async () => {
-    const res = await http.get(`${API_URL}/users/preSignedUrl`, {
-      headers: { Authorization: `Bearer ${userToken}` },
-    });
+  it('GET /users/preSignedUrl — returns unique keys with the correct extension and signs the content type', async () => {
+    const bucket = process.env.S3_BUCKET || 'decentralized-fiverr-jp';
+    const region = process.env.AWS_REGION || 'ap-south-1';
+    const defaultBase = `https://${bucket}.s3.${region}.amazonaws.com`;
+    const publicBase = (process.env.PUBLIC_IMAGE_BASE_URL || defaultBase).replace(/\/+$/, '');
+    const keys = new Set<string>();
+    for (const [contentType, extension] of [
+      ['image/png', 'png'],
+      ['image/jpeg', 'jpg'],
+      ['image/webp', 'webp'],
+      ['image/png', 'png'],
+    ]) {
+      const res = await http.get(`${API_URL}/users/preSignedUrl`, {
+        params: { contentType },
+        headers: auth(userToken),
+      });
 
-    expect(res.status).toBe(200);
-    expect(res.data).toHaveProperty('url');
-    expect(typeof res.data.url).toBe('string');
-    expect(res.data.url).toContain('amazonaws.com');
-    expect(res.data.url).toContain('decentralized-fiverr-jp');
+      expect(res.status).toBe(200);
+      expect(res.data.key).toMatch(/^\d+\/[0-9a-f-]{36}\.(png|jpg|webp)$/);
+      expect(res.data.key.endsWith(`.${extension}`)).toBe(true);
+      expect(res.data.publicUrl).toBe(`${publicBase}/${res.data.key}`);
+      const uploadUrl = new URL(res.data.url);
+      expect(uploadUrl.origin).toBe(defaultBase);
+      expect(uploadUrl.pathname).toBe(`/${res.data.key}`);
+      expect(uploadUrl.searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host');
+      keys.add(res.data.key);
+    }
+    expect(keys.size).toBe(4);
+  });
+
+  it('GET /users/preSignedUrl — rejects unsupported or missing content types with 411', async () => {
+    for (const params of [{ contentType: 'image/gif' }, { contentType: 'image/JPEG' }, {}]) {
+      const res = await http.get(`${API_URL}/users/preSignedUrl`, {
+        params,
+        headers: auth(userToken),
+      });
+      expect(res.status).toBe(411);
+    }
   });
 
   it('GET /users/preSignedUrl — no auth header: returns 401', async () => {

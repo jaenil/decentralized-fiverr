@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import jwt from "jsonwebtoken";
 import { db } from "../prisma/db";
@@ -7,22 +8,30 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { userMiddleware } from "../middleware/userMiddleware";
 import { getTaskResults } from "../services/taskResults";
-import { createTaskInput, getTaskSubmissions } from "../types";
+import { createTaskInput, getTaskSubmissions, preSignedUrlQuery } from "../types";
 
 import type { AppDeps } from "../app";
-import type { CreateTaskResponse, TaskListResponse, TaskStatus } from "@repo/types";
+import type { CreateTaskResponse, PreSignedUrlResponse, TaskListResponse, TaskStatus } from "@repo/types";
 import { LAMPORTS_PER_SOL } from "../config";
 import nacl from "tweetnacl";
 import bs58 from "bs58";
 import { PublicKey } from "@solana/web3.js";
 
 const commonRoutes = Router();
+const region = process.env.AWS_REGION || "ap-south-1";
+const bucket = process.env.S3_BUCKET || "decentralized-fiverr-jp";
+const publicImageBase = (process.env.PUBLIC_IMAGE_BASE_URL || `https://${bucket}.s3.${region}.amazonaws.com`).replace(/\/+$/, "");
+const imageExtensions = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+};
 const client = new S3Client({
     credentials: {
         "accessKeyId": process.env.AWS_ACCESS_KEY_ID || "",
         "secretAccessKey": process.env.AWS_SECRET_ACCESS_KEY || "",
     },
-    region: process.env.AWS_REGION || "ap-south-1"
+    region,
 });
 
 //signin with a wallet
@@ -79,15 +88,20 @@ commonRoutes.post("/signup", async (req, res) => {
 })
 
 commonRoutes.get("/preSignedUrl", userMiddleware, async (req, res) => {
+    const parsedData = preSignedUrlQuery.safeParse(req.query);
+    if (!parsedData.success) {
+        return res.status(411).json({ message: "invalid input", "err:": parsedData.error });
+    }
 
-    const command = new PutObjectCommand({
-        Bucket: "decentralized-fiverr-jp",
-        Key: `${req.body.userId}/${Date.now()}/image.jpg`,
-    });
+    const { contentType } = parsedData.data;
+    const key = `${req.body.userId}/${randomUUID()}.${imageExtensions[contentType]}`;
+    const command = new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType });
     try {
-        // URL expires in 1 hour (3600 seconds)
-        const url = await getSignedUrl(client, command, { expiresIn: 3600 });
-        return res.status(200).json({ url });
+        const url = await getSignedUrl(client, command, {
+            expiresIn: 3600,
+            signableHeaders: new Set(["content-type"]),
+        });
+        return res.status(200).json({ url, key, publicUrl: `${publicImageBase}/${key}` } satisfies PreSignedUrlResponse);
     } catch (e) {
         return res.status(500).json({ message: "Failed to generate pre-signed URL" });
     }
