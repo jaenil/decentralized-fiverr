@@ -1,5 +1,6 @@
 import axios from "axios";
 import type {
+  AppConfigResponse,
   AuthResponse,
   PreSignedUrlResponse,
   CreateTaskPayload,
@@ -30,6 +31,15 @@ apiClient.interceptors.request.use((config) => {
 });
 
 // ─── Endpoints ────────────────────────────────────────────────────────────
+
+export async function getConfig(
+  signal?: AbortSignal,
+): Promise<AppConfigResponse> {
+  const { data } = await apiClient.get<AppConfigResponse>("/v1/config", {
+    signal,
+  });
+  return data;
+}
 
 /** GET /v1/users/nonce — get a unique nonce to sign for authentication */
 export async function getNonce(): Promise<string> {

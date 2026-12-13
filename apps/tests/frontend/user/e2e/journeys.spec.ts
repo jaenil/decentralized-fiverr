@@ -113,6 +113,12 @@ test("creates a task through uploads and refreshes results", async ({
       url = new URL(request.url());
     if (url.origin === API)
       expect(request.headers().authorization).toBe("Bearer test-user-token");
+    if (url.pathname === "/v1/config") {
+      await route.fulfill({
+        json: { paymentsMode: "simulated", treasuryAddress: null },
+      });
+      return true;
+    }
     if (url.pathname === "/v1/users/preSignedUrl") {
       presigned++;
       await route.fulfill({

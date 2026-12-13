@@ -12,12 +12,17 @@ import ImageUploader from "@/components/ImageUploader";
 import CreateTaskPage from "@/app/(root)/dashboard/create/page";
 import { useTasks } from "@/hooks/useTasks";
 const api = vi.hoisted(() => ({
+  getConfig: vi.fn(),
   getPreSignedUrl: vi.fn(),
   uploadToS3: vi.fn(),
   createTask: vi.fn(),
   getTaskResults: vi.fn(),
 }));
 vi.mock("@/lib/api", () => api);
+vi.mock("@solana/wallet-adapter-react", () => ({
+  useWallet: () => ({ publicKey: null }),
+  useConnection: () => ({ connection: {} }),
+}));
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 const file = (name = "a.png", type = "image/png") =>
@@ -27,6 +32,10 @@ function Uploader() {
   return <ImageUploader files={files} onChange={setFiles} />;
 }
 beforeEach(() => {
+  api.getConfig.mockResolvedValue({
+    paymentsMode: "simulated",
+    treasuryAddress: null,
+  });
   Object.defineProperty(URL, "createObjectURL", {
     configurable: true,
     value: vi.fn(() => "blob:preview"),
@@ -192,10 +201,13 @@ it("does not create under a different login after uploads finish", async () => {
   });
   expect(api.createTask).not.toHaveBeenCalled();
 });
-const fillCreateForm = (budget: string, votes: string) => {
-  fireEvent.change(screen.getByLabelText("Solana Transaction Signature"), {
-    target: { value: "sig" },
-  });
+const fillCreateForm = async (budget: string, votes: string) => {
+  fireEvent.change(
+    await screen.findByLabelText("Solana Transaction Signature"),
+    {
+      target: { value: "sig" },
+    },
+  );
   fireEvent.change(screen.getByLabelText("Thumbnail options"), {
     target: { files: [file(), file("b.png")] },
   });
@@ -206,14 +218,17 @@ const fillCreateForm = (budget: string, votes: string) => {
     target: { value: votes },
   });
 };
-it("create page defaults to 1 SOL and 100 votes", () => {
+it("create page defaults to 1 SOL and 100 votes", async () => {
   render(<CreateTaskPage />);
-  expect(screen.getByLabelText("Budget (SOL)")).toHaveValue("1");
+  expect(await screen.findByLabelText("Budget (SOL)")).toHaveValue("1");
+  expect(
+    screen.getByText(/Local testing: any unique text works/),
+  ).toBeVisible();
   expect(screen.getByLabelText("Number of votes")).toHaveValue("100");
 });
 it("create page forwards the edited budget and vote limit", async () => {
   render(<CreateTaskPage />);
-  fillCreateForm("0.5", "25");
+  await fillCreateForm("0.5", "25");
   fireEvent.click(screen.getByRole("button", { name: "Create Task" }));
   await waitFor(() => expect(api.createTask).toHaveBeenCalledTimes(1));
   expect(api.createTask).toHaveBeenCalledWith(
@@ -225,7 +240,7 @@ it.each(["abc", "0", "100.1"])(
   "create page rejects invalid budget %s without creating a task",
   async (budget) => {
     render(<CreateTaskPage />);
-    fillCreateForm(budget, "25");
+    await fillCreateForm(budget, "25");
     fireEvent.click(screen.getByRole("button", { name: "Create Task" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Enter a budget between 0.001 and 100 SOL.",
@@ -238,7 +253,7 @@ it.each(["0", "1001", "2.5", ""])(
   "create page rejects invalid vote count %s",
   async (votes) => {
     render(<CreateTaskPage />);
-    fillCreateForm("1", votes);
+    await fillCreateForm("1", votes);
     fireEvent.click(screen.getByRole("button", { name: "Create Task" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Enter a whole number of votes between 1 and 1000.",
